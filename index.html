@@ -1,0 +1,3932 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>TERRA SMASH 3D — Simulador Volumétrico de Destrucción Planetaria</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome & Google Fonts -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Orbitron:wght@600;800;900&display=swap" rel="stylesheet">
+
+    <!-- Import Map para Three.js r160 con Post-Procesado HDR -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #010206;
+            font-family: 'Inter', sans-serif;
+            color: #f1f5f9;
+        }
+
+        .font-hud {
+            font-family: 'Orbitron', sans-serif;
+        }
+
+        .font-mono-num {
+            font-family: 'JetBrains Mono', monospace;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            cursor: crosshair;
+        }
+
+        /* Cristal aeroespacial ultra-fino de alto contraste */
+        .glass-bar {
+            background: rgba(6, 10, 18, 0.68);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+        }
+
+        .weapon-card {
+            position: relative;
+            background: rgba(15, 23, 42, 0.48);
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s, border-color 0.16s;
+        }
+
+        .weapon-card:hover {
+            background: rgba(30, 41, 59, 0.72);
+            border-color: rgba(255, 255, 255, 0.22);
+            transform: translateY(-2px);
+        }
+
+        .weapon-card .active-bar {
+            position: absolute;
+            bottom: 0;
+            left: 20%;
+            right: 20%;
+            height: 2.5px;
+            border-radius: 999px;
+            opacity: 0;
+            transition: opacity 0.16s, left 0.16s, right 0.16s;
+        }
+
+        .weapon-card.active {
+            background: rgba(30, 41, 59, 0.88);
+            border-color: rgba(255, 255, 255, 0.28);
+            transform: translateY(-4px);
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+        }
+
+        .weapon-card.active .active-bar {
+            opacity: 1;
+            left: 12%;
+            right: 12%;
+        }
+
+        .overdrive-active {
+            background: linear-gradient(135deg, rgba(220, 38, 38, 0.85), rgba(234, 88, 12, 0.85)) !important;
+            border-color: rgba(253, 224, 71, 0.75) !important;
+            color: #ffffff !important;
+            box-shadow: 0 0 20px rgba(249, 115, 22, 0.55) !important;
+        }
+
+        #flash-screen {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle, rgba(255, 255, 255, 0.98) 0%, rgba(224, 242, 254, 0.55) 45%, transparent 100%);
+            pointer-events: none;
+            z-index: 5;
+            opacity: 0;
+            transition: opacity 0.09s ease-out;
+        }
+
+        #cursor-crosshair {
+            position: fixed;
+            width: 18px;
+            height: 18px;
+            margin-left: -9px;
+            margin-top: -9px;
+            border: 1.5px solid rgba(56, 189, 248, 0.75);
+            border-radius: 999px;
+            pointer-events: none;
+            z-index: 15;
+            transform: translate3d(-100px, -100px, 0);
+            transition: border-color 0.12s;
+        }
+
+        #cursor-crosshair::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 3px;
+            height: 3px;
+            margin-left: -1.5px;
+            margin-top: -1.5px;
+            border-radius: 999px;
+            background: #f43f5e;
+        }
+
+        .hud-hidden .hud-fade {
+            opacity: 0;
+            pointer-events: none !important;
+            transform: translateY(6px);
+        }
+
+        .hud-fade {
+            transition: opacity 0.22s ease, transform 0.22s ease;
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div id="flash-screen"></div>
+    <div id="cursor-crosshair"></div>
+
+    <!-- ETIQUETA FLOTANTE INTELIGENTE DE OBJETIVO (SE MUEVE JUNTO AL RATÓN AL APUNTAR A LUNA O SOL) -->
+    <div id="target-badge" class="fixed pointer-events-none z-20 hidden px-2.5 py-1 rounded-lg glass-bar text-[10px] font-mono-num tracking-wide shadow-lg border border-white/15">
+        <div class="flex items-center gap-1.5">
+            <span id="target-badge-dot" class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+            <span id="target-badge-title" class="font-bold text-white">LUNA</span>
+            <span id="target-badge-val" class="text-sky-300">100%</span>
+        </div>
+        <div id="target-badge-sub" class="text-[9px] text-slate-300 mt-0.5">OBJETIVO DESTRUCTIBLE</div>
+    </div>
+
+    <!-- INTERFAZ IN-GAME REDISEÑADA (MINIMALISTA, LIMPIA Y CINEMATOGRÁFICA) -->
+    <div id="hud-root" class="fixed inset-0 pointer-events-none z-10 flex flex-col justify-between p-3 sm:p-4">
+
+        <!-- CINTA SUPERIOR UNIFICADA -->
+        <div class="flex flex-wrap items-center justify-between gap-2 w-full">
+
+            <!-- Izquierda: Marca + Estado del Sistema -->
+            <div class="hud-fade glass-bar rounded-full px-3.5 py-1.5 pointer-events-auto flex items-center gap-2.5">
+                <div class="w-6 h-6 rounded-full bg-gradient-to-tr from-sky-500 to-indigo-500 flex items-center justify-center shadow-inner">
+                    <i class="fa-solid fa-earth-americas text-white text-xs"></i>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="font-hud text-xs sm:text-sm font-extrabold tracking-wider text-white">TERRA <span class="text-sky-400">SMASH</span></span>
+                    <span class="h-3 w-[1px] bg-white/15"></span>
+                    <div class="flex items-center gap-1.5 text-[10px] text-slate-300">
+                        <span id="status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                        <span id="status-text" class="truncate max-w-[170px] sm:max-w-[260px]">SISTEMA SOLAR ESTABLE</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Centro: Telemetría Compacta con Micro-Barras -->
+            <div class="hud-fade glass-bar rounded-full px-4 py-1.5 pointer-events-auto flex items-center gap-4 sm:gap-5">
+                <!-- Población -->
+                <div class="flex flex-col">
+                    <div class="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-slate-400">
+                        <span>Población</span>
+                        <span id="hud-pop" class="font-mono-num font-bold text-white">8.10B</span>
+                    </div>
+                    <div class="w-16 sm:w-20 h-1 bg-white/10 rounded-full overflow-hidden mt-1">
+                        <div id="bar-pop" class="h-full bg-sky-400 transition-all duration-150" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Corteza Terrestre -->
+                <div class="flex flex-col">
+                    <div class="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-slate-400">
+                        <span>Tierra</span>
+                        <span id="hud-mass" class="font-mono-num font-bold text-emerald-400">100%</span>
+                    </div>
+                    <div class="w-16 sm:w-20 h-1 bg-white/10 rounded-full overflow-hidden mt-1">
+                        <div id="bar-mass" class="h-full bg-emerald-400 transition-all duration-150" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Núcleo Interno -->
+                <div class="flex flex-col">
+                    <div class="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-slate-400">
+                        <span>Núcleo</span>
+                        <span id="hud-core" class="font-mono-num font-bold text-cyan-300">100%</span>
+                    </div>
+                    <div class="w-16 sm:w-20 h-1 bg-white/10 rounded-full overflow-hidden mt-1">
+                        <div id="bar-core" class="h-full bg-cyan-400 transition-all duration-150" style="width: 100%"></div>
+                    </div>
+                </div>
+
+                <!-- Objetivo Celeste (Luna / Sol / Temp) -->
+                <div class="hidden md:flex flex-col">
+                    <div class="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-slate-400">
+                        <span id="hud-celestial-label">Luna / Sol</span>
+                        <span id="hud-celestial-val" class="font-mono-num font-bold text-amber-300">100% / 100%</span>
+                    </div>
+                    <div class="w-24 h-1 bg-white/10 rounded-full overflow-hidden mt-1 flex gap-0.5">
+                        <div id="bar-moon" class="h-full bg-slate-300 transition-all duration-150" style="width: 50%"></div>
+                        <div id="bar-sun" class="h-full bg-amber-400 transition-all duration-150" style="width: 50%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Derecha: Controles Rápidos Minimalistas -->
+            <div class="flex items-center gap-1.5 pointer-events-auto">
+                <button id="btn-broken-mode" title="Sobrecarga de Armas x5 [Tecla R]" class="hud-fade glass-bar hover:border-white/25 text-slate-200 rounded-full px-3 py-1.5 text-[10px] font-hud font-bold flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-bolt text-amber-400"></i>
+                    <span id="broken-state">OVERDRIVE</span>
+                </button>
+
+                <button id="btn-clouds" title="Alternar Nubes Sutiles" class="hud-fade glass-bar hover:border-white/25 text-slate-300 rounded-full w-8 h-8 flex items-center justify-center text-xs transition">
+                    <i id="icon-clouds" class="fa-solid fa-cloud opacity-45"></i>
+                </button>
+
+                <button id="btn-rotate" title="Pausar/Reanudar Órbita" class="hud-fade glass-bar hover:border-white/25 text-slate-300 rounded-full w-8 h-8 flex items-center justify-center text-xs transition">
+                    <i id="icon-rotate" class="fa-solid fa-pause"></i>
+                </button>
+
+                <button id="btn-audio" title="Silenciar/Activar Audio" class="hud-fade glass-bar hover:border-white/25 text-slate-300 rounded-full w-8 h-8 flex items-center justify-center text-xs transition">
+                    <i id="icon-audio" class="fa-solid fa-volume-high"></i>
+                </button>
+
+                <button id="btn-toggle-hud" title="Ocultar/Mostrar Interfaz [Tecla H]" class="glass-bar hover:border-white/25 text-slate-300 rounded-full w-8 h-8 flex items-center justify-center text-xs transition">
+                    <i id="icon-hud" class="fa-solid fa-eye"></i>
+                </button>
+
+                <button id="btn-reset" title="Restaurar Tierra, Luna y Sol" class="hud-fade bg-emerald-500/85 hover:bg-emerald-500 text-slate-950 font-hud font-extrabold rounded-full px-3.5 py-1.5 text-[10px] tracking-wider flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition">
+                    <i class="fa-solid fa-rotate-right"></i>
+                    <span>RESTAURAR</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- PANEL TÁCTICO COMPACTO DE FLOTA ALIENÍGENA -->
+        <div id="alien-fleet-panel" class="hud-fade hidden self-start glass-bar rounded-2xl p-2.5 pointer-events-auto max-w-[270px]">
+            <div class="flex items-center justify-between gap-2 mb-2">
+                <span class="font-hud text-[10px] font-bold text-lime-300 tracking-wider flex items-center gap-1.5">
+                    <i class="fa-solid fa-shuttle-space"></i> FLOTA ALIEN (<span id="fleet-count">0</span>/4)
+                </span>
+                <div class="flex items-center gap-1">
+                    <button id="btn-spawn-alien" class="px-2 py-0.5 rounded-full bg-lime-400/20 hover:bg-lime-400/35 text-lime-200 text-[9px] font-hud font-bold transition">+ Nave</button>
+                    <button id="btn-recall-aliens" class="px-2 py-0.5 rounded-full bg-white/10 hover:bg-rose-500/30 text-slate-300 text-[9px] font-hud transition">Retirar</button>
+                </div>
+            </div>
+            <div id="fleet-ships-list" class="grid grid-cols-4 gap-1 mb-1.5"></div>
+            <p class="text-[9px] text-slate-400 leading-snug">Selecciona una nave y pulsa <span class="text-white font-semibold">[ESPACIO]</span> sobre Tierra o Luna.</p>
+        </div>
+
+        <!-- DOCK INFERIOR FLOTANTE Y TELEMETRÍA DE PUNTERÍA -->
+        <div class="hud-fade flex flex-col items-center gap-1.5 w-full">
+
+            <!-- Píldora de Coordenadas / Objetivo Actual -->
+            <div class="glass-bar rounded-full px-3.5 py-1 text-[10px] font-mono-num text-slate-300 flex items-center gap-2.5">
+                <span class="flex items-center gap-1.5">
+                    <i class="fa-solid fa-crosshairs text-sky-400 text-[9px]"></i>
+                    <strong id="coord-readout" class="text-white font-semibold">0.00° N, 0.00° E</strong>
+                </span>
+                <span class="text-white/15">•</span>
+                <span id="layer-readout" class="text-emerald-300 font-semibold">TIERRA • CORTEZA</span>
+                <span class="text-white/15 hidden sm:inline">•</span>
+                <span id="local-temp-readout" class="text-amber-300 hidden sm:inline">+15 °C</span>
+            </div>
+
+            <!-- Barra de 9 Armas -->
+            <div class="glass-bar rounded-2xl p-1.5 pointer-events-auto max-w-full overflow-x-auto no-scrollbar">
+                <div class="flex items-center gap-1 sm:gap-1.5 min-w-max">
+
+                    <button data-weapon="laser" class="weapon-card active rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-slate-500">1</span>
+                        <i class="fa-solid fa-fire-flame-curved text-rose-400 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-white">Láser</span>
+                        <div class="active-bar bg-rose-400"></div>
+                    </button>
+
+                    <button data-weapon="asteroid" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-slate-500">2</span>
+                        <i class="fa-solid fa-meteor text-amber-400 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-white">Asteroide</span>
+                        <div class="active-bar bg-amber-400"></div>
+                    </button>
+
+                    <button data-weapon="mirv" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-slate-500">3</span>
+                        <i class="fa-solid fa-radiation text-orange-400 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-white">MIRV x12</span>
+                        <div class="active-bar bg-orange-400"></div>
+                    </button>
+
+                    <button data-weapon="freeze" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-slate-500">4</span>
+                        <i class="fa-solid fa-snowflake text-cyan-300 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-white">Criogénico</span>
+                        <div class="active-bar bg-cyan-300"></div>
+                    </button>
+
+                    <button data-weapon="blackhole" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-slate-500">5</span>
+                        <i class="fa-solid fa-circle-dot text-purple-400 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-white">Agujero N.</span>
+                        <div class="active-bar bg-purple-400"></div>
+                    </button>
+
+                    <button data-weapon="worldbreaker" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[76px] sm:w-[84px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-emerald-400">6</span>
+                        <i class="fa-solid fa-sun text-emerald-400 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-emerald-200">Haz Omega</span>
+                        <div class="active-bar bg-emerald-400"></div>
+                    </button>
+
+                    <button data-weapon="tectonic" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-slate-500">7</span>
+                        <i class="fa-solid fa-volcano text-red-500 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-white">Fisura</span>
+                        <div class="active-bar bg-red-500"></div>
+                    </button>
+
+                    <button data-weapon="corelance" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[76px] sm:w-[84px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-sky-400">8</span>
+                        <i class="fa-solid fa-atom text-sky-300 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-sky-200">Lanza Núcleo</span>
+                        <div class="active-bar bg-sky-400"></div>
+                    </button>
+
+                    <button data-weapon="alienfleet" class="weapon-card rounded-xl px-2.5 py-1.5 flex flex-col items-center gap-0.5 w-[74px] sm:w-[82px]">
+                        <span class="absolute top-1 right-1.5 text-[8px] font-mono-num text-lime-400">9</span>
+                        <i class="fa-solid fa-shuttle-space text-lime-400 text-sm"></i>
+                        <span class="text-[10px] font-semibold text-lime-200">Flota Alien</span>
+                        <div class="active-bar bg-lime-400"></div>
+                    </button>
+
+                </div>
+            </div>
+
+            <!-- Leyenda Ultra-Sutil -->
+            <div class="text-[9px] text-slate-400/80 tracking-wide">
+                <span class="text-slate-200">Ratón</span> Cámara/Mira • <span class="text-slate-200">Rueda</span> Zoom • <span class="text-sky-300 font-semibold">[ESPACIO]</span> Disparar • <span class="text-emerald-300 font-semibold">[6] Haz Omega</span> Destruye el Sol
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        /**
+         * ============================================================================
+         * 1. MOTOR DE AUDIO SINTETIZADO (INCLUYE SUPERNOVA ESTELAR)
+         * ============================================================================
+         */
+        class PlanetAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+                this.beamNode = null;
+                this.iceNode = null;
+                this.coreNode = null;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AC();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            toggle() {
+                this.enabled = !this.enabled;
+                if (!this.enabled) {
+                    this.setBeam(false);
+                    this.setIce(false);
+                    this.setCoreBeam(false);
+                }
+                return this.enabled;
+            }
+
+            setBeam(active, isOmega = false) {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                if (active) {
+                    if (!this.beamNode) {
+                        const osc1 = this.ctx.createOscillator();
+                        const osc2 = this.ctx.createOscillator();
+                        const filter = this.ctx.createBiquadFilter();
+                        const gain = this.ctx.createGain();
+
+                        osc1.type = 'sawtooth';
+                        osc2.type = 'square';
+                        filter.type = 'lowpass';
+                        filter.frequency.value = 650;
+                        gain.gain.value = 0.0001;
+
+                        osc1.connect(filter);
+                        osc2.connect(filter);
+                        filter.connect(gain);
+                        gain.connect(this.ctx.destination);
+
+                        osc1.start();
+                        osc2.start();
+                        this.beamNode = { osc1, osc2, filter, gain };
+                    }
+                    const baseFreq = isOmega ? 56 : 95;
+                    this.beamNode.osc1.frequency.setTargetAtTime(baseFreq + Math.random() * 12, now, 0.03);
+                    this.beamNode.osc2.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.03);
+                    this.beamNode.filter.frequency.setTargetAtTime(isOmega ? 1100 : 680, now, 0.04);
+                    this.beamNode.gain.gain.setTargetAtTime(isOmega ? 0.22 : 0.15, now, 0.04);
+                } else if (this.beamNode) {
+                    this.beamNode.gain.gain.setTargetAtTime(0.0001, now, 0.06);
+                }
+            }
+
+            setCoreBeam(active) {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                if (active) {
+                    if (!this.coreNode) {
+                        const osc1 = this.ctx.createOscillator();
+                        const osc2 = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc1.type = 'sine';
+                        osc2.type = 'triangle';
+                        gain.gain.value = 0.0001;
+                        osc1.connect(gain);
+                        osc2.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc1.start();
+                        osc2.start();
+                        this.coreNode = { osc1, osc2, gain };
+                    }
+                    this.coreNode.osc1.frequency.setTargetAtTime(220 + Math.sin(now * 25) * 35, now, 0.02);
+                    this.coreNode.osc2.frequency.setTargetAtTime(440 + Math.cos(now * 18) * 50, now, 0.02);
+                    this.coreNode.gain.gain.setTargetAtTime(0.16, now, 0.04);
+                } else if (this.coreNode) {
+                    this.coreNode.gain.gain.setTargetAtTime(0.0001, now, 0.06);
+                }
+            }
+
+            setIce(active) {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                if (active) {
+                    if (!this.iceNode) {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'sine';
+                        gain.gain.value = 0.0001;
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start();
+                        this.iceNode = { osc, gain };
+                    }
+                    this.iceNode.osc.frequency.setTargetAtTime(980 + Math.random() * 480, now, 0.02);
+                    this.iceNode.gain.gain.setTargetAtTime(0.11, now, 0.04);
+                } else if (this.iceNode) {
+                    this.iceNode.gain.gain.setTargetAtTime(0.0001, now, 0.06);
+                }
+            }
+
+            playAlienWarp() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(180, now);
+                osc.frequency.exponentialRampToValueAtTime(920, now + 0.25);
+                osc.frequency.exponentialRampToValueAtTime(340, now + 0.55);
+                gain.gain.setValueAtTime(0.16, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.55);
+            }
+
+            playExplosion(intensity = 1.0) {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const dur = Math.min(3.2, 0.95 + intensity * 0.85);
+
+                const samples = Math.floor(this.ctx.sampleRate * dur);
+                const buf = this.ctx.createBuffer(1, samples, this.ctx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < samples; i++) {
+                    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * dur * 0.3));
+                }
+
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buf;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(620 * Math.min(1.7, intensity), now);
+                filter.frequency.exponentialRampToValueAtTime(32, now + dur);
+
+                const gain = this.ctx.createGain();
+                gain.gain.setValueAtTime(Math.min(0.48, 0.23 * intensity), now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                noise.start(now);
+
+                const sub = this.ctx.createOscillator();
+                const subGain = this.ctx.createGain();
+                sub.type = 'sine';
+                sub.frequency.setValueAtTime(115, now);
+                sub.frequency.exponentialRampToValueAtTime(18, now + dur * 0.9);
+                subGain.gain.setValueAtTime(Math.min(0.45, 0.28 * intensity), now);
+                subGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.9);
+
+                sub.connect(subGain);
+                subGain.connect(this.ctx.destination);
+                sub.start(now);
+                sub.stop(now + dur);
+            }
+
+            playRumble() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(42, now);
+                osc.frequency.linearRampToValueAtTime(140, now + 2.0);
+                osc.frequency.exponentialRampToValueAtTime(24, now + 3.5);
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 260;
+
+                gain.gain.setValueAtTime(0.01, now);
+                gain.gain.linearRampToValueAtTime(0.24, now + 1.4);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 3.5);
+
+                osc.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 3.5);
+            }
+
+            playSupernova() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const dur = 5.5;
+
+                // Ruido cósmico masivo
+                const samples = Math.floor(this.ctx.sampleRate * dur);
+                const buf = this.ctx.createBuffer(1, samples, this.ctx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < samples; i++) {
+                    const env = Math.sin(Math.min(1, i / (this.ctx.sampleRate * 0.4)) * Math.PI * 0.5)
+                              * Math.exp(-Math.max(0, i - this.ctx.sampleRate * 0.4) / (this.ctx.sampleRate * 1.8));
+                    data[i] = (Math.random() * 2 - 1) * env;
+                }
+
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buf;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(1400, now);
+                filter.frequency.exponentialRampToValueAtTime(28, now + dur);
+
+                const gain = this.ctx.createGain();
+                gain.gain.setValueAtTime(0.55, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                noise.start(now);
+
+                // Sub-bajo sísmico de colapso estelar
+                const sub = this.ctx.createOscillator();
+                const subGain = this.ctx.createGain();
+                sub.type = 'sine';
+                sub.frequency.setValueAtTime(95, now);
+                sub.frequency.exponentialRampToValueAtTime(14, now + dur * 0.95);
+                subGain.gain.setValueAtTime(0.55, now);
+                subGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.95);
+                sub.connect(subGain);
+                subGain.connect(this.ctx.destination);
+                sub.start(now);
+                sub.stop(now + dur);
+            }
+        }
+
+        const audio = new PlanetAudioEngine();
+
+        /**
+         * ============================================================================
+         * 2. ESCENA THREE.JS r160, CÁMARA AMPLIA (PARA TIERRA, LUNA Y SOL) Y BLOOM HDR
+         * ============================================================================
+         */
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+
+        const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1400);
+        camera.position.set(0, 3.4, 17.5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.02;
+        container.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.10;
+        controls.rotateSpeed = 0.85;
+        controls.enableZoom = false; // Controlado manualmente abajo para evitar zoom automático/trabado
+        controls.enablePan = false;
+
+        // Sistema de zoom logarítmico simétrico y 100% libre (sin aceleraciones automáticas)
+        const MIN_ZOOM_DIST = 5.45;
+        const MAX_ZOOM_DIST = 135.0;
+        let desiredZoomDist = camera.position.length();
+
+        function applyZoomDelta(rawDeltaY, deltaMode = 0) {
+            let delta = rawDeltaY;
+            if (deltaMode === 1) delta *= 24;      // Modo líneas (Firefox/Windows)
+            else if (deltaMode === 2) delta *= 240; // Modo página
+
+            // Acotar el paso por evento para evitar saltos bruscos con trackpads
+            const clamped = Math.max(-140, Math.min(140, delta));
+            // Factor exponencial simétrico: acercar y alejar la misma cantidad vuelve al punto exacto
+            const zoomFactor = Math.exp(clamped * 0.0015);
+            desiredZoomDist = THREE.MathUtils.clamp(desiredZoomDist * zoomFactor, MIN_ZOOM_DIST, MAX_ZOOM_DIST);
+        }
+
+        window.addEventListener('wheel', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.no-scrollbar')) return;
+            e.preventDefault();
+            applyZoomDelta(e.deltaY, e.deltaMode);
+        }, { passive: false });
+
+        // Soporte táctil de pellizco (pinch-to-zoom)
+        let lastPinchDist = null;
+        renderer.domElement.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 2) {
+                lastPinchDist = Math.hypot(
+                    e.touches[0].clientX - e.touches[1].clientX,
+                    e.touches[0].clientY - e.touches[1].clientY
+                );
+            }
+        }, { passive: true });
+
+        renderer.domElement.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 2 && lastPinchDist !== null) {
+                const dist = Math.hypot(
+                    e.touches[0].clientX - e.touches[1].clientX,
+                    e.touches[0].clientY - e.touches[1].clientY
+                );
+                const diff = lastPinchDist - dist;
+                applyZoomDelta(diff * 2.2, 0);
+                lastPinchDist = dist;
+            }
+        }, { passive: true });
+
+        renderer.domElement.addEventListener('touchend', () => {
+            lastPinchDist = null;
+        }, { passive: true });
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        const bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            0.68,
+            0.46,
+            1.15 // Umbral estricto > 1.0: evita manchas naranjas en la Tierra intacta
+        );
+        composer.addPass(bloomPass);
+
+        /**
+         * ============================================================================
+         * 3. ESPACIO PROFUNDO Y SOL 3D VOLUMÉTRICO DESTRUCTIBLE CON HAZ OMEGA [6]
+         * ============================================================================
+         */
+        const sunDirection = new THREE.Vector3(15, 5, -9).normalize();
+        const SUN_DISTANCE = 68.0;
+        const SUN_RADIUS = 6.8;
+        const sunWorldPos = sunDirection.clone().multiplyScalar(SUN_DISTANCE);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 2.05);
+        sunLight.position.copy(sunWorldPos);
+        scene.add(sunLight);
+
+        const ambientFill = new THREE.AmbientLight(0x182236, 0.35);
+        scene.add(ambientFill);
+
+        // Cúpula celeste con Vía Láctea sutil y nebulosas lejanas
+        const skyDome = new THREE.Mesh(
+            new THREE.SphereGeometry(550, 64, 64),
+            new THREE.ShaderMaterial({
+                side: THREE.BackSide,
+                depthWrite: false,
+                vertexShader: `
+                    varying vec3 vDir;
+                    void main() {
+                        vDir = normalize(position);
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    varying vec3 vDir;
+                    float hash(vec3 p) {
+                        p = fract(p * 0.3183099 + 0.1);
+                        p *= 17.0;
+                        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                    }
+                    float noise(vec3 x) {
+                        vec3 i = floor(x);
+                        vec3 f = fract(x);
+                        f = f * f * (3.0 - 2.0 * f);
+                        return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                       mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                                   mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                       mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                    }
+                    float fbm(vec3 p) {
+                        float v = 0.0; float a = 0.5;
+                        for (int i = 0; i < 5; i++) {
+                            v += a * noise(p);
+                            p = p * 2.05 + vec3(0.17, -0.21, 0.13);
+                            a *= 0.5;
+                        }
+                        return v;
+                    }
+                    void main() {
+                        vec3 d = normalize(vDir);
+                        vec3 galNormal = normalize(vec3(0.35, 0.86, -0.36));
+                        float galDist = abs(dot(d, galNormal));
+                        float band = exp(-galDist * 7.2);
+
+                        float n1 = fbm(d * 4.5);
+                        float n2 = fbm(d * 10.5 + vec3(2.3, 4.1, 1.9));
+                        float dust = fbm(d * 8.0 - vec3(1.5, 3.2, 2.7));
+
+                        vec3 baseSpace = vec3(0.004, 0.007, 0.015);
+                        vec3 milkyCol = mix(vec3(0.10, 0.16, 0.30), vec3(0.36, 0.28, 0.22), n1);
+                        float milky = band * (0.38 + 0.82 * n1) * smoothstep(0.25, 0.78, n2);
+                        float rift = smoothstep(0.4, 0.68, dust) * exp(-galDist * 11.0);
+                        milky *= (1.0 - rift * 0.76);
+
+                        float neb = smoothstep(0.62, 0.9, fbm(d * 3.0 + vec3(6.0))) * (0.25 + 0.75 * band);
+                        vec3 nebCol = mix(vec3(0.05, 0.18, 0.34), vec3(0.22, 0.07, 0.22), n2);
+
+                        gl_FragColor = vec4(baseSpace + milkyCol * milky + nebCol * neb * 0.36, 1.0);
+                    }
+                `
+            })
+        );
+        scene.add(skyDome);
+
+        // 12,000 estrellas de distintos colores espectrales
+        function createStarfield() {
+            const count = 12000;
+            const pos = new Float32Array(count * 3);
+            const col = new Float32Array(count * 3);
+            const size = new Float32Array(count);
+
+            const palette = [
+                new THREE.Color(0x9bb0ff),
+                new THREE.Color(0xcad7ff),
+                new THREE.Color(0xf8f7ff),
+                new THREE.Color(0xfff4ea),
+                new THREE.Color(0xffd2a1)
+            ];
+
+            for (let i = 0; i < count; i++) {
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                const r = 260 + Math.random() * 230;
+
+                let x = r * Math.sin(phi) * Math.cos(theta);
+                let y = r * Math.cos(phi);
+                let z = r * Math.sin(phi) * Math.sin(theta);
+
+                if (i < count * 0.35) {
+                    y *= 0.2;
+                    const tilt = 0.42;
+                    const ny = y * Math.cos(tilt) - x * Math.sin(tilt);
+                    const nx = y * Math.sin(tilt) + x * Math.cos(tilt);
+                    x = nx; y = ny;
+                }
+
+                pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+
+                const c = palette[Math.floor(Math.random() * palette.length)];
+                const lum = 0.45 + Math.pow(Math.random(), 2.2) * 0.95;
+                col[i * 3] = c.r * lum;
+                col[i * 3 + 1] = c.g * lum;
+                col[i * 3 + 2] = c.b * lum;
+
+                size[i] = 0.7 + Math.pow(Math.random(), 4.0) * 2.1;
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
+
+            const mat = new THREE.ShaderMaterial({
+                uniforms: { uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) } },
+                vertexShader: `
+                    attribute float size;
+                    attribute vec3 color;
+                    varying vec3 vColor;
+                    uniform float uPixelRatio;
+                    void main() {
+                        vColor = color;
+                        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                        gl_PointSize = size * uPixelRatio * (210.0 / -mv.z);
+                        gl_Position = projectionMatrix * mv;
+                    }
+                `,
+                fragmentShader: `
+                    varying vec3 vColor;
+                    void main() {
+                        float d = length(gl_PointCoord - vec2(0.5));
+                        if (d > 0.5) discard;
+                        float a = smoothstep(0.5, 0.05, d);
+                        gl_FragColor = vec4(vColor, a);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+
+            return new THREE.Points(geo, mat);
+        }
+        scene.add(createStarfield());
+
+        // Grupo del Sol 3D lejano (Fotosfera convectiva + Corona + Púlsar remanente)
+        const sunGroup = new THREE.Group();
+        sunGroup.position.copy(sunWorldPos);
+        scene.add(sunGroup);
+
+        const sunSurfaceMat = new THREE.ShaderMaterial({
+            uniforms: {
+                uTime: { value: 0 },
+                uInstability: { value: 0.0 } // 0 = Sol sano, 1 = colapso previo a supernova
+            },
+            vertexShader: `
+                uniform float uTime;
+                uniform float uInstability;
+                varying vec3 vPos;
+                varying vec3 vNormalWorld;
+                void main() {
+                    vPos = position;
+                    vec3 p = position;
+                    float boil = sin(position.x * 2.2 + uTime * 3.0) * cos(position.y * 2.2 - uTime * 2.5) * (0.06 + uInstability * 0.35);
+                    p += normal * boil;
+                    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform float uTime;
+                uniform float uInstability;
+                varying vec3 vPos;
+                varying vec3 vNormalWorld;
+
+                float hash(vec3 p) {
+                    p = fract(p * 0.3183099 + 0.1);
+                    p *= 17.0;
+                    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                }
+                float noise(vec3 x) {
+                    vec3 i = floor(x);
+                    vec3 f = fract(x);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                   mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                   mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                }
+                void main() {
+                    float gran1 = noise(vPos * 1.4 + vec3(uTime * 0.35));
+                    float gran2 = noise(vPos * 3.6 - vec3(uTime * 0.55));
+                    float plasma = clamp(gran1 * 0.6 + gran2 * 0.4, 0.0, 1.0);
+
+                    vec3 sunSpot = vec3(1.1, 0.25, 0.02);
+                    vec3 photosphere = vec3(3.2, 1.65, 0.28);
+                    vec3 flare = vec3(4.8, 4.2, 2.5);
+
+                    vec3 col = mix(sunSpot, photosphere, smoothstep(0.22, 0.62, plasma));
+                    col = mix(col, flare, smoothstep(0.62, 0.92, plasma));
+
+                    // Grietas de energía Omega cuando el Sol está siendo destruido
+                    if (uInstability > 0.01) {
+                        float crack = 1.0 - abs(noise(vPos * 2.1 + vec3(uTime * 1.2)) * 2.0 - 1.0);
+                        float omegaRift = smoothstep(0.72 - uInstability * 0.45, 0.96, crack);
+                        vec3 omegaCol = vec3(0.4, 4.5, 3.8);
+                        col = mix(col, vec3(0.15, 0.05, 0.25), uInstability * 0.45);
+                        col += omegaCol * omegaRift * (1.2 + uInstability * 2.5);
+                    }
+
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+
+        const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS, 64, 64), sunSurfaceMat);
+        sunGroup.add(sunMesh);
+
+        // Corona solar volumétrica HDR
+        const sunSpriteCanvas = document.createElement('canvas');
+        sunSpriteCanvas.width = 256; sunSpriteCanvas.height = 256;
+        const sCtx = sunSpriteCanvas.getContext('2d');
+        const sGrad = sCtx.createRadialGradient(128, 128, 18, 128, 128, 128);
+        sGrad.addColorStop(0.0, 'rgba(255,250,220,0.95)');
+        sGrad.addColorStop(0.28, 'rgba(255,190,85,0.55)');
+        sGrad.addColorStop(0.62, 'rgba(255,120,30,0.14)');
+        sGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
+        sCtx.fillStyle = sGrad;
+        sCtx.fillRect(0, 0, 256, 256);
+
+        const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: new THREE.CanvasTexture(sunSpriteCanvas),
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        }));
+        sunGlow.scale.set(34, 34, 1);
+        sunGroup.add(sunGlow);
+
+        // Remanente de Supernova: Estrella de Neutrones (Púlsar) + Nebulosa (oculto hasta explosión solar)
+        const pulsarGroup = new THREE.Group();
+        pulsarGroup.visible = false;
+        const neutronCore = new THREE.Mesh(
+            new THREE.SphereGeometry(0.85, 32, 32),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(2.5, 4.5, 5.5) })
+        );
+        const jetGeo = new THREE.CylinderGeometry(0.05, 0.85, 36, 24, 1, true);
+        const jetMat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(0.6, 2.8, 4.8),
+            transparent: true,
+            opacity: 0.65,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+        const pulsarJetTop = new THREE.Mesh(jetGeo, jetMat);
+        pulsarJetTop.position.y = 18;
+        const pulsarJetBot = new THREE.Mesh(jetGeo, jetMat);
+        pulsarJetBot.rotation.x = Math.PI;
+        pulsarJetBot.position.y = -18;
+
+        const nebulaRing = new THREE.Mesh(
+            new THREE.RingGeometry(4.5, 16.5, 64),
+            new THREE.MeshBasicMaterial({
+                color: new THREE.Color(1.8, 0.5, 2.4),
+                transparent: true,
+                opacity: 0.45,
+                blending: THREE.AdditiveBlending,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            })
+        );
+        nebulaRing.rotation.x = Math.PI / 2.6;
+        pulsarGroup.add(neutronCore, pulsarJetTop, pulsarJetBot, nebulaRing);
+        sunGroup.add(pulsarGroup);
+
+        /**
+         * ============================================================================
+         * 4. TEXTURAS REALES DE LA TIERRA Y LA LUNA 3D DESTRUCTIBLE
+         * ============================================================================
+         */
+        const texLoader = new THREE.TextureLoader();
+        texLoader.setCrossOrigin('anonymous');
+        const PLANET_TEX_URL = 'https://raw.githubusercontent.com/mrdoob/three.js/r160/examples/textures/planets/';
+
+        function createInstantEarthFallback() {
+            const c = document.createElement('canvas');
+            c.width = 1024; c.height = 512;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#0a2954';
+            ctx.fillRect(0, 0, 1024, 512);
+
+            const drawContinent = (pts, color) => {
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                pts.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+                ctx.closePath();
+                ctx.fill();
+            };
+
+            drawContinent([[130, 85], [275, 75], [320, 130], [260, 200], [215, 235], [175, 190], [140, 135]], '#2d6a3e');
+            drawContinent([[275, 255], [345, 285], [360, 350], [315, 445], [285, 435], [270, 325]], '#256035');
+            drawContinent([[340, 35], [415, 30], [405, 80], [350, 75]], '#dce8f2');
+            drawContinent([[475, 85], [575, 75], [585, 145], [485, 155], [470, 120]], '#357342');
+            drawContinent([[475, 175], [575, 175], [615, 240], [570, 375], [520, 375], [485, 265], [455, 220]], '#5b7a3d');
+            drawContinent([[585, 75], [840, 80], [875, 165], [790, 235], [685, 240], [600, 185]], '#387544');
+            drawContinent([[785, 315], [875, 315], [885, 380], [795, 385]], '#8c6239');
+            ctx.fillStyle = '#e5eff8';
+            ctx.fillRect(0, 472, 1024, 40);
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            return tex;
+        }
+
+        function createInstantMoonFallback() {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 256;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#8b8d91';
+            ctx.fillRect(0, 0, 512, 256);
+            for (let i = 0; i < 160; i++) {
+                ctx.fillStyle = `rgba(45,45,50,${0.2 + Math.random() * 0.4})`;
+                ctx.beginPath();
+                ctx.arc(Math.random() * 512, Math.random() * 256, 2 + Math.random() * 14, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            return new THREE.CanvasTexture(c);
+        }
+
+        function loadEarthMap(file, fallbackTex, isSRGB = false) {
+            const tex = fallbackTex || new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+            tex.needsUpdate = true;
+            texLoader.load(
+                PLANET_TEX_URL + file,
+                (loaded) => {
+                    loaded.anisotropy = 8;
+                    if (isSRGB) loaded.colorSpace = THREE.SRGBColorSpace;
+                    tex.image = loaded.image;
+                    tex.needsUpdate = true;
+                },
+                undefined,
+                () => console.warn('Respaldo activo para:', file)
+            );
+            return tex;
+        }
+
+        const earthDayTex = loadEarthMap('earth_atmos_2048.jpg', createInstantEarthFallback(), true);
+        const earthNormalTex = loadEarthMap('earth_normal_2048.jpg', null, false);
+        const earthSpecTex = loadEarthMap('earth_specular_2048.jpg', null, false);
+        const earthLightsTex = loadEarthMap('earth_lights_2048.png', null, true);
+        const moonTex = loadEarthMap('moon_1024.jpg', createInstantMoonFallback(), true);
+
+        // Máscara continental (1.0 = tierra firme, 0.0 = océano) para propagación realista
+        const landGrid = new Float32Array(256 * 128).fill(0.65);
+
+        function extractLandMaskFromSpecular(img) {
+            try {
+                const c = document.createElement('canvas');
+                c.width = 256;
+                c.height = 128;
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0, 256, 128);
+                const pixels = ctx.getImageData(0, 0, 256, 128).data;
+                for (let i = 0; i < 256 * 128; i++) {
+                    // En earth_specular_2048.jpg el océano es claro (>128) y los continentes son oscuros (<128)
+                    const oceanVal = pixels[i * 4] / 255.0;
+                    landGrid[i] = oceanVal < 0.45 ? 1.0 : 0.0;
+                }
+            } catch (e) {
+                console.warn('No se pudo extraer máscara continental:', e);
+            }
+        }
+
+        texLoader.load(PLANET_TEX_URL + 'earth_specular_2048.jpg', (loaded) => {
+            if (loaded && loaded.image) extractLandMaskFromSpecular(loaded.image);
+        });
+
+        // LUNA 3D REAL EN ÓRBITA TOTALMENTE DESTRUCTIBLE (DEFORMACIÓN DE CRÁTERES Y MAGMA LUNAR)
+        const MOON_RADIUS = 1.25;
+        const moonPivot = new THREE.Group();
+        scene.add(moonPivot);
+
+        const moonGeo = new THREE.SphereGeometry(MOON_RADIUS, 96, 64);
+        const moonBasePositions = Float32Array.from(moonGeo.attributes.position.array);
+        const moonOriginalIndices = Uint32Array.from(moonGeo.index.array);
+        const moonVertexCount = moonGeo.attributes.position.count;
+        const moonVertexCarve = new Float32Array(moonVertexCount);
+        moonGeo.setAttribute('aCarve', new THREE.BufferAttribute(moonVertexCarve, 1));
+
+        const MOON_DMG_W = 256;
+        const MOON_DMG_H = 128;
+        const moonDamageData = new Uint8Array(MOON_DMG_W * MOON_DMG_H * 4);
+        const moonDamageTex = new THREE.DataTexture(moonDamageData, MOON_DMG_W, MOON_DMG_H, THREE.RGBAFormat);
+        moonDamageTex.minFilter = THREE.LinearFilter;
+        moonDamageTex.magFilter = THREE.LinearFilter;
+        moonDamageTex.wrapS = THREE.RepeatWrapping;
+        moonDamageTex.needsUpdate = true;
+
+        const moonMat = new THREE.ShaderMaterial({
+            side: THREE.DoubleSide,
+            uniforms: {
+                uMoonMap: { value: moonTex },
+                uDamageMap: { value: moonDamageTex },
+                uSunDir: { value: sunDirection },
+                uTime: { value: 0 }
+            },
+            vertexShader: `
+                attribute float aCarve;
+                varying vec2 vUv;
+                varying vec3 vNormalWorld;
+                varying vec3 vPosLocal;
+                varying float vCarve;
+                void main() {
+                    vUv = uv;
+                    vPosLocal = position;
+                    vCarve = aCarve;
+                    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D uMoonMap;
+                uniform sampler2D uDamageMap;
+                uniform vec3 uSunDir;
+                uniform float uTime;
+                varying vec2 vUv;
+                varying vec3 vNormalWorld;
+                varying vec3 vPosLocal;
+                varying float vCarve;
+
+                float hash(vec3 p) {
+                    p = fract(p * 0.3183099 + 0.1);
+                    p *= 17.0;
+                    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                }
+                float noise(vec3 x) {
+                    vec3 i = floor(x);
+                    vec3 f = fract(x);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                   mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                   mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                }
+                void main() {
+                    vec3 N = normalize(vNormalWorld);
+                    float NdotL = dot(N, normalize(uSunDir));
+                    float day = smoothstep(-0.15, 0.25, NdotL);
+
+                    vec3 regolith = texture2D(uMoonMap, vUv).rgb * (0.04 + 0.96 * day);
+                    vec4 dmg = texture2D(uDamageMap, vUv);
+                    float burn = dmg.r;
+                    float freeze = dmg.b;
+
+                    vec3 col = regolith;
+                    if (freeze > 0.02) {
+                        col = mix(col, vec3(0.65, 0.92, 1.0) * (0.15 + 0.85 * day), freeze * 0.85);
+                    }
+                    float heat = clamp(burn + vCarve * 0.9, 0.0, 1.2);
+                    if (heat > 0.02) {
+                        float crack = 1.0 - abs(noise(vPosLocal * 6.5) * 2.0 - 1.0);
+                        col = mix(col, vec3(0.06, 0.04, 0.03), smoothstep(0.05, 0.5, heat));
+                        float lava = smoothstep(0.55, 0.92, crack) * heat * (0.85 + 0.15 * sin(uTime * 4.0));
+                        col += vec3(2.8, 0.85, 0.1) * lava;
+                    }
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+
+        const moonMesh = new THREE.Mesh(moonGeo, moonMat);
+        moonMesh.position.set(-13.8, 2.4, 5.2);
+        moonPivot.add(moonMesh);
+
+        // Núcleo fundido interno de la Luna (visible al excavar cráteres profundos)
+        const moonCoreMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(MOON_RADIUS * 0.65, 24, 24),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.65, 0.08) })
+        );
+        moonMesh.add(moonCoreMesh);
+
+        /**
+         * ============================================================================
+         * 5. ESTRUCTURA INTERNA MULTICAPA 3D (MANTO R=4.55, NÚCLEO EXT R=3.2, INT R=1.8)
+         * ============================================================================
+         */
+        const EARTH_RADIUS = 5.0;
+        const planetGroup = new THREE.Group();
+        scene.add(planetGroup);
+
+        // Capa 1: Manto Superior (R = 4.55) estrictamente contenido dentro de R = 5.0
+        const mantleMat = new THREE.ShaderMaterial({
+            uniforms: {
+                uTime: { value: 0 },
+                uCoreInstability: { value: 0.0 }
+            },
+            vertexShader: `
+                varying vec3 vPos;
+                void main() {
+                    vPos = position;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform float uTime;
+                uniform float uCoreInstability;
+                varying vec3 vPos;
+
+                float hash(vec3 p) {
+                    p = fract(p * 0.3183099 + 0.1);
+                    p *= 17.0;
+                    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                }
+                float noise(vec3 x) {
+                    vec3 i = floor(x);
+                    vec3 f = fract(x);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                   mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                   mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                }
+                void main() {
+                    float n1 = noise(vPos * 1.8 + vec3(uTime * 0.25));
+                    float n2 = noise(vPos * 4.2 - vec3(uTime * 0.35));
+                    float conv = clamp(n1 * 0.65 + n2 * 0.35 + uCoreInstability * 0.25, 0.0, 1.0);
+
+                    vec3 darkMagma = vec3(0.28, 0.03, 0.0);
+                    vec3 brightMagma = vec3(2.2, 0.68, 0.08);
+                    vec3 hotVeins = vec3(3.4, 2.0, 0.45);
+
+                    vec3 col = mix(darkMagma, brightMagma, smoothstep(0.25, 0.72, conv));
+                    col = mix(col, hotVeins, smoothstep(0.72, 0.96, conv));
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+        const mantleMesh = new THREE.Mesh(new THREE.SphereGeometry(4.55, 64, 64), mantleMat);
+        planetGroup.add(mantleMesh);
+
+        // Capa 2: Núcleo Externo Líquido (R = 3.2)
+        const outerCoreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.05, 0.16) });
+        const outerCoreMesh = new THREE.Mesh(new THREE.SphereGeometry(3.2, 48, 48), outerCoreMat);
+        planetGroup.add(outerCoreMesh);
+
+        // Capa 3: Núcleo Interno Incandescente (R = 1.8) con grietas de inestabilidad cuántica
+        const innerCoreMat = new THREE.ShaderMaterial({
+            uniforms: {
+                uTime: { value: 0 },
+                uDamage: { value: 0.0 } // 0 = sano, 1 = punto crítico
+            },
+            vertexShader: `
+                uniform float uTime;
+                uniform float uDamage;
+                varying vec3 vPos;
+                void main() {
+                    vPos = position;
+                    vec3 p = position;
+                    if (uDamage > 0.01) {
+                        float pulse = sin(uTime * 18.0 + position.y * 4.0) * 0.08 * uDamage;
+                        p += normal * pulse;
+                    }
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform float uTime;
+                uniform float uDamage;
+                varying vec3 vPos;
+
+                float hash(vec3 p) {
+                    p = fract(p * 0.3183099 + 0.1);
+                    p *= 17.0;
+                    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                }
+                float noise(vec3 x) {
+                    vec3 i = floor(x);
+                    vec3 f = fract(x);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                   mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                   mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                }
+                void main() {
+                    float crack = 1.0 - abs(noise(vPos * 2.8 + vec3(uTime * 0.6)) * 2.0 - 1.0);
+                    float rift = smoothstep(0.65 - uDamage * 0.35, 0.95, crack);
+
+                    vec3 healthyCore = vec3(3.4, 2.8, 1.6);
+                    vec3 unstablePlasma = vec3(0.4, 2.8, 4.5); // Plasma cuántico cian-violeta al perforar
+                    vec3 criticalRed = vec3(4.5, 0.8, 0.2);
+
+                    vec3 col = mix(healthyCore, criticalRed, uDamage * 0.7);
+                    col = mix(col, unstablePlasma, rift * uDamage * 1.4);
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+        const innerCoreMesh = new THREE.Mesh(new THREE.SphereGeometry(1.8, 48, 48), innerCoreMat);
+        planetGroup.add(innerCoreMesh);
+
+        /**
+         * ============================================================================
+         * 6. CUADRÍCULA ESFÉRICA DE SIMULACIÓN (256x128) Y PROPAGACIÓN REALISTA
+         * ============================================================================
+         */
+        const GRID_W = 256;
+        const GRID_H = 128;
+        const GRID_SIZE = GRID_W * GRID_H;
+
+        const burnGrid = new Float32Array(GRID_SIZE);
+        const fireGrid = new Float32Array(GRID_SIZE);
+        const iceGrid = new Float32Array(GRID_SIZE);
+
+        const DMG_W = 1024;
+        const DMG_H = 512;
+        const damageData = new Uint8Array(DMG_W * DMG_H * 4);
+        const damageTexture = new THREE.DataTexture(damageData, DMG_W, DMG_H, THREE.RGBAFormat);
+        damageTexture.minFilter = THREE.LinearFilter;
+        damageTexture.magFilter = THREE.LinearFilter;
+        damageTexture.wrapS = THREE.RepeatWrapping;
+        damageTexture.wrapT = THREE.ClampToEdgeWrapping;
+        damageTexture.needsUpdate = true;
+
+        let damageTextureDirty = false;
+
+        /**
+         * ============================================================================
+         * 7. MALLA VOLUMÉTRICA DE LA TIERRA Y SHADER PLANETARIO HDR
+         * ============================================================================
+         */
+        const earthGeo = new THREE.SphereGeometry(EARTH_RADIUS, 192, 128);
+        const baseVertexPositions = Float32Array.from(earthGeo.attributes.position.array);
+        const originalIndices = Uint32Array.from(earthGeo.index.array);
+        const vertexCount = earthGeo.attributes.position.count;
+        const vertexCarve = new Float32Array(vertexCount);
+        earthGeo.setAttribute('aCarve', new THREE.BufferAttribute(vertexCarve, 1));
+        let geometryNeedsRebuild = false;
+        let hasCarvedHoles = false;
+
+        function worldToEarthUV(worldPt) {
+            const local = earthMesh.worldToLocal(worldPt.clone()).normalize();
+            // Coincidencia exacta con THREE.SphereGeometry: x = -cos(phi)*sin(theta), z = sin(phi)*sin(theta)
+            let phi = Math.atan2(local.z, -local.x);
+            if (phi < 0) phi += Math.PI * 2;
+            const u = phi / (Math.PI * 2);
+            const v = 0.5 + Math.asin(Math.max(-1, Math.min(1, local.y))) / Math.PI;
+            return new THREE.Vector2(u, v);
+        }
+
+        const earthMat = new THREE.ShaderMaterial({
+            side: THREE.DoubleSide,
+            transparent: true,
+            uniforms: {
+                uDayMap: { value: earthDayTex },
+                uNormalMap: { value: earthNormalTex },
+                uSpecMap: { value: earthSpecTex },
+                uLightsMap: { value: earthLightsTex },
+                uDamageMap: { value: damageTexture },
+                uSunDir: { value: sunDirection },
+                uTime: { value: 0 },
+                uGlobalHeat: { value: 0.0 },
+                uXRayPulse: { value: 0.0 }
+            },
+            vertexShader: `
+                attribute float aCarve;
+                varying vec2 vUv;
+                varying vec3 vNormalWorld;
+                varying vec3 vPosWorld;
+                varying vec3 vPosLocal;
+                varying float vCarve;
+                void main() {
+                    vUv = uv;
+                    vPosLocal = position;
+                    vCarve = aCarve;
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vPosWorld = wp.xyz;
+                    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D uDayMap;
+                uniform sampler2D uNormalMap;
+                uniform sampler2D uSpecMap;
+                uniform sampler2D uLightsMap;
+                uniform sampler2D uDamageMap;
+                uniform vec3 uSunDir;
+                uniform float uTime;
+                uniform float uGlobalHeat;
+                uniform float uXRayPulse;
+
+                varying vec2 vUv;
+                varying vec3 vNormalWorld;
+                varying vec3 vPosWorld;
+                varying vec3 vPosLocal;
+                varying float vCarve;
+
+                float hash31(vec3 p) {
+                    p = fract(p * 0.1031);
+                    p += dot(p, p.yzx + 33.33);
+                    return fract((p.x + p.y) * p.z);
+                }
+
+                float noise3D(vec3 p) {
+                    vec3 i = floor(p);
+                    vec3 f = fract(p);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(mix(hash31(i), hash31(i + vec3(1,0,0)), f.x),
+                                   mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+                               mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+                                   mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y), f.z);
+                }
+
+                float ridgedCracks(vec3 p) {
+                    float v = 0.0;
+                    float a = 0.55;
+                    for (int i = 0; i < 5; i++) {
+                        float n = 1.0 - abs(noise3D(p) * 2.0 - 1.0);
+                        v += a * pow(n, 3.4);
+                        p = p * 2.18 + vec3(1.7, -2.3, 0.9);
+                        a *= 0.5;
+                    }
+                    return v;
+                }
+
+                void main() {
+                    // Modo Rayos X holográfico temporal al usar [8] Lanza Núcleo
+                    if (uXRayPulse > 0.02) {
+                        vec3 Nview = normalize(vNormalWorld);
+                        vec3 Vview = normalize(cameraPosition - vPosWorld);
+                        float rim = pow(1.0 - abs(dot(Nview, Vview)), 2.2);
+                        float grid = smoothstep(0.92, 0.99, sin(vPosLocal.y * 14.0)) + smoothstep(0.92, 0.99, sin(atan(vPosLocal.z, vPosLocal.x) * 24.0));
+                        float alpha = clamp((rim * 0.65 + grid * 0.25) * uXRayPulse + (1.0 - uXRayPulse), 0.14, 1.0);
+                        if (alpha < 0.95) {
+                            vec3 holoCol = vec3(0.08, 0.72, 1.0) * (rim * 1.4 + grid * 0.6);
+                            gl_FragColor = vec4(holoCol, alpha);
+                            return;
+                        }
+                    }
+
+                    vec3 N = normalize(vNormalWorld) * (gl_FrontFacing ? 1.0 : -1.0);
+                    vec3 V = normalize(cameraPosition - vPosWorld);
+                    vec3 L = normalize(uSunDir);
+
+                    vec3 dayCol = texture2D(uDayMap, vUv).rgb;
+                    float specMask = texture2D(uSpecMap, vUv).r;
+                    vec3 cityLights = texture2D(uLightsMap, vUv).rgb;
+                    vec4 dmg = texture2D(uDamageMap, vUv);
+
+                    float burn = dmg.r;
+                    float activeFire = dmg.g;
+                    float freeze = dmg.b;
+
+                    // Iluminación solar blanca pura y nítida (0xffffff)
+                    float NdotL = dot(N, L);
+                    float dayFactor = smoothstep(-0.12, 0.20, NdotL);
+
+                    // Brillo especular oceánico plateado/blanco sutil (exponente alto 96 para evitar manchas anchas)
+                    vec3 H = normalize(L + V);
+                    float oceanSpec = pow(max(dot(N, H), 0.0), 96.0) * specMask * (1.0 - burn) * (1.0 - freeze) * dayFactor;
+
+                    // Superficie terrestre limpia sin tintes naranjas en el terminador
+                    vec3 surface = dayCol * (0.045 + 0.96 * dayFactor);
+                    surface += vec3(0.75, 0.86, 1.0) * oceanSpec * 0.36;
+
+                    // Luces nocturnas de ciudades
+                    float nightMask = smoothstep(0.08, -0.22, NdotL);
+                    float survival = clamp(1.0 - (burn * 2.6 + freeze * 1.8 + vCarve * 3.0), 0.0, 1.0);
+                    surface += cityLights * vec3(1.15, 0.85, 0.45) * nightMask * survival;
+
+                    vec3 color = surface;
+
+                    // 1. CONGELACIÓN CRIOGÉNICA
+                    if (freeze > 0.01) {
+                        float iceN = noise3D(vPosLocal * 6.5);
+                        float iceCracks = ridgedCracks(vPosLocal * 3.8);
+                        vec3 iceCol = mix(vec3(0.52, 0.85, 0.98), vec3(0.95, 0.98, 1.0), iceN * 0.65 + iceCracks * 0.35);
+                        iceCol = mix(iceCol, vec3(0.14, 0.48, 0.74), smoothstep(0.72, 0.95, iceCracks) * 0.55);
+                        vec3 litIce = iceCol * (0.14 + 0.96 * dayFactor);
+                        color = mix(color, litIce, smoothstep(0.04, 0.65, freeze));
+                    }
+
+                    // 2. CORTEZA CALCINADA Y MAGMA SOLO EN ZONAS DAÑADAS
+                    float totalHeat = clamp(burn + activeFire * 0.75 + vCarve * 0.95, 0.0, 1.5);
+                    if (totalHeat > 0.01) {
+                        float cracks = ridgedCracks(vPosLocal * 3.6);
+                        float magmaFlow = noise3D(vPosLocal * 10.5 + vec3(uTime * 0.25));
+                        float pulse = 0.88 + 0.12 * sin(uTime * 3.8 + cracks * 9.0);
+
+                        float charMask = smoothstep(0.04, 0.38, totalHeat);
+                        vec3 volcanicRock = vec3(0.035, 0.025, 0.02) * (0.28 + 0.72 * dayFactor);
+                        color = mix(color, volcanicRock, charMask);
+
+                        float lavaIntensity = activeFire * (0.65 + 0.65 * cracks)
+                                            + smoothstep(0.58, 0.94, cracks) * smoothstep(0.15, 0.85, burn) * 1.15
+                                            + smoothstep(0.45, 0.96, vCarve) * 1.45;
+                        lavaIntensity = clamp(lavaIntensity * pulse, 0.0, 1.7);
+
+                        if (lavaIntensity > 0.22) {
+                            float t = clamp((lavaIntensity - 0.22) / 1.25, 0.0, 1.0);
+                            vec3 cRed = vec3(0.95, 0.09, 0.01);
+                            vec3 cOrange = vec3(1.85, 0.52, 0.04);
+                            vec3 cYellow = vec3(2.8, 1.85, 0.35);
+                            vec3 cWhite = vec3(3.8, 3.3, 2.2);
+
+                            vec3 lavaCol = mix(cRed, cOrange, smoothstep(0.0, 0.36, t));
+                            lavaCol = mix(lavaCol, cYellow, smoothstep(0.36, 0.74, t));
+                            lavaCol = mix(lavaCol, cWhite, smoothstep(0.74, 1.0, t));
+                            lavaCol *= (0.78 + 0.42 * magmaFlow);
+                            color += lavaCol * smoothstep(0.14, 0.52, totalHeat + cracks * 0.35);
+                        }
+                    }
+
+                    // Sobrecalentamiento extremo solo si > 40% del planeta está destruido
+                    if (uGlobalHeat > 0.28) {
+                        float gCracks = ridgedCracks(vPosLocal * 2.8);
+                        color += vec3(2.1, 0.55, 0.08) * smoothstep(0.82, 0.97, gCracks) * (uGlobalHeat - 0.28);
+                    }
+
+                    if (!gl_FrontFacing) {
+                        color = mix(vec3(0.12, 0.03, 0.01), vec3(2.6, 0.9, 0.12), clamp(vCarve, 0.25, 1.0));
+                    }
+
+                    gl_FragColor = vec4(color, 1.0);
+                }
+            `
+        });
+
+        const earthMesh = new THREE.Mesh(earthGeo, earthMat);
+        planetGroup.add(earthMesh);
+
+        // Nubes ultra sutiles (desactivadas por defecto para nitidez total de continentes)
+        const wispyCloudMat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            uniforms: {
+                uDamageMap: { value: damageTexture },
+                uSunDir: { value: sunDirection },
+                uTime: { value: 0 },
+                uOpacity: { value: 0.0 }
+            },
+            vertexShader: `
+                varying vec2 vUv;
+                varying vec3 vPosLocal;
+                varying vec3 vNormalWorld;
+                void main() {
+                    vUv = uv;
+                    vPosLocal = position;
+                    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D uDamageMap;
+                uniform vec3 uSunDir;
+                uniform float uTime;
+                uniform float uOpacity;
+                varying vec2 vUv;
+                varying vec3 vPosLocal;
+                varying vec3 vNormalWorld;
+
+                float hash(vec3 p) {
+                    p = fract(p * 0.3183099 + 0.1);
+                    p *= 17.0;
+                    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                }
+                float noise(vec3 x) {
+                    vec3 i = floor(x);
+                    vec3 f = fract(x);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                   mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                   mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                }
+                void main() {
+                    if (uOpacity <= 0.001) discard;
+                    vec4 dmg = texture2D(uDamageMap, vUv);
+                    float clearMask = clamp(1.0 - (dmg.r * 2.5 + dmg.g * 2.5), 0.0, 1.0);
+                    if (clearMask < 0.05) discard;
+
+                    float w1 = noise(vPosLocal * 1.5 + vec3(uTime * 0.02, 0.0, 0.0));
+                    float w2 = noise(vPosLocal * 3.8 - vec3(0.0, uTime * 0.015, 0.0));
+                    float wisp = smoothstep(0.58, 0.88, w1 * 0.65 + w2 * 0.35);
+                    if (wisp < 0.05) discard;
+
+                    float NdotL = dot(normalize(vNormalWorld), normalize(uSunDir));
+                    float day = smoothstep(-0.18, 0.25, NdotL);
+                    vec3 col = vec3(0.95, 0.98, 1.0) * (0.04 + 0.95 * day);
+
+                    gl_FragColor = vec4(col, wisp * clearMask * uOpacity);
+                }
+            `
+        });
+
+        const wispyCloudMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(EARTH_RADIUS * 1.006, 96, 96),
+            wispyCloudMat
+        );
+        planetGroup.add(wispyCloudMesh);
+
+        // Halo atmosférico externo sutil (solo en el borde extremo del planeta, sin invadir el centro)
+        const atmosMat = new THREE.ShaderMaterial({
+            side: THREE.BackSide,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            uniforms: {
+                uSunDir: { value: sunDirection },
+                uDoomFactor: { value: 0.0 }
+            },
+            vertexShader: `
+                varying vec3 vNormal;
+                varying vec3 vWorldPos;
+                void main() {
+                    vNormal = normalize(normalMatrix * normal);
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vWorldPos = wp.xyz;
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }
+            `,
+            fragmentShader: `
+                uniform vec3 uSunDir;
+                uniform float uDoomFactor;
+                varying vec3 vNormal;
+                varying vec3 vWorldPos;
+                void main() {
+                    vec3 V = normalize(cameraPosition - vWorldPos);
+                    float fresnel = pow(max(0.0, 0.62 - dot(vNormal, V)), 3.8);
+                    float sunSide = smoothstep(-0.35, 0.65, dot(normalize(vWorldPos), normalize(uSunDir)));
+                    vec3 col = mix(vec3(0.16, 0.54, 0.98), vec3(0.95, 0.32, 0.06), clamp(uDoomFactor, 0.0, 1.0));
+                    gl_FragColor = vec4(col, clamp(fresnel * (0.16 + 0.84 * sunSide), 0.0, 1.0) * 0.72);
+                }
+            `
+        });
+        const atmosMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.045, 96, 96), atmosMat);
+        scene.add(atmosMesh);
+
+        /**
+         * ============================================================================
+         * 8. RETÍCULA HOLOGRÁFICA 3D DE PUNTERÍA
+         * ============================================================================
+         */
+        const reticleGroup = new THREE.Group();
+        const retOuter = new THREE.Mesh(
+            new THREE.RingGeometry(0.24, 0.28, 48),
+            new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        const retInner = new THREE.Mesh(
+            new THREE.RingGeometry(0.05, 0.085, 32),
+            new THREE.MeshBasicMaterial({ color: 0xf43f5e, side: THREE.DoubleSide, transparent: true, opacity: 0.95 })
+        );
+        reticleGroup.add(retOuter, retInner);
+        reticleGroup.visible = false;
+        scene.add(reticleGroup);
+
+        /**
+         * ============================================================================
+         * 9. ESTADO GLOBAL, EXCAVACIÓN VOLUMÉTRICA (TIERRA + LUNA) Y SUPERNOVA SOLAR
+         * ============================================================================
+         */
+        const state = {
+            weapon: 'laser',
+            brokenMode: false,
+            cloudsOn: false,
+            autoRotate: true,
+            hudVisible: true,
+            spacePressed: false,
+            population: 8100000000,
+            massIntegrity: 100.0,
+            coreIntegrity: 100.0,
+            coreExploded: false,
+            moonIntegrity: 100.0,
+            moonDestroyed: false,
+            sunIntegrity: 100.0,
+            sunExploded: false,
+            xRayTimer: 0,
+            temperature: 15.0,
+            destroyedPct: 0.0,
+            screenShake: 0,
+            aimHit: null,
+            aimTargetType: 'none'
+        };
+
+        const flashScreen = document.getElementById('flash-screen');
+        function triggerFlash(opacity = 0.85) {
+            flashScreen.style.opacity = opacity.toString();
+            setTimeout(() => { flashScreen.style.opacity = '0'; }, 95);
+        }
+
+        function worldToMoonUV(worldPt) {
+            const local = moonMesh.worldToLocal(worldPt.clone()).normalize();
+            let phi = Math.atan2(local.z, -local.x);
+            if (phi < 0) phi += Math.PI * 2;
+            const u = phi / (Math.PI * 2);
+            const v = 0.5 + Math.asin(Math.max(-1, Math.min(1, local.y))) / Math.PI;
+            return new THREE.Vector2(u, v);
+        }
+
+        function damageMoonAt(worldPt, radius3D, burnAmt = 0.7, freezeAmt = 0) {
+            if (state.moonDestroyed) return;
+            const localImpactPt = moonMesh.worldToLocal(worldPt.clone());
+            const posAttr = moonGeo.attributes.position;
+            const carveAttr = moonGeo.attributes.aCarve;
+            const p = new THREE.Vector3();
+            let modified = false;
+
+            for (let i = 0; i < moonVertexCount; i++) {
+                p.fromBufferAttribute(posAttr, i);
+                const dist = p.distanceTo(localImpactPt);
+                if (dist < radius3D) {
+                    const falloff = Math.cos((dist / radius3D) * Math.PI * 0.5);
+                    const nextCarve = Math.min(1.0, moonVertexCarve[i] + 0.65 * falloff);
+                    moonVertexCarve[i] = nextCarve;
+                    carveAttr.setX(i, nextCarve);
+                    const targetR = MOON_RADIUS - nextCarve * 0.42;
+                    p.normalize().multiplyScalar(targetR);
+                    posAttr.setXYZ(i, p.x, p.y, p.z);
+                    modified = true;
+                }
+            }
+
+            if (modified) {
+                posAttr.needsUpdate = true;
+                carveAttr.needsUpdate = true;
+                const newIndices = [];
+                for (let i = 0; i < moonOriginalIndices.length; i += 3) {
+                    const a = moonOriginalIndices[i], b = moonOriginalIndices[i + 1], c = moonOriginalIndices[i + 2];
+                    if (moonVertexCarve[a] >= 0.96 && moonVertexCarve[b] >= 0.96 && moonVertexCarve[c] >= 0.96) continue;
+                    newIndices.push(a, b, c);
+                }
+                moonGeo.setIndex(newIndices);
+                moonGeo.computeVertexNormals();
+            }
+
+            const uv = worldToMoonUV(worldPt);
+            const cx = Math.floor(uv.x * MOON_DMG_W);
+            const cy = Math.floor((1.0 - uv.y) * MOON_DMG_H);
+            const radCells = Math.ceil((radius3D / MOON_RADIUS) * 26);
+
+            for (let dy = -radCells; dy <= radCells; dy++) {
+                const ny = cy + dy;
+                if (ny < 0 || ny >= MOON_DMG_H) continue;
+                for (let dx = -radCells; dx <= radCells; dx++) {
+                    if (dx * dx + dy * dy > radCells * radCells) continue;
+                    const nx = (cx + dx + MOON_DMG_W) % MOON_DMG_W;
+                    const idx = (ny * MOON_DMG_W + nx) * 4;
+                    if (freezeAmt > 0) {
+                        moonDamageData[idx + 2] = Math.min(255, moonDamageData[idx + 2] + Math.floor(freezeAmt * 180));
+                    } else {
+                        moonDamageData[idx] = Math.min(255, moonDamageData[idx] + Math.floor(burnAmt * 210));
+                    }
+                }
+            }
+            moonDamageTex.needsUpdate = true;
+
+            const dmgLoss = radius3D * 14.5 * (state.brokenMode ? 2.2 : 1.0);
+            state.moonIntegrity = Math.max(0, state.moonIntegrity - dmgLoss);
+            spawnRockChunks3D(worldPt, 5, 0.14);
+
+            if (state.moonIntegrity <= 0 && !state.moonDestroyed) {
+                destroyMoonCompletely();
+            }
+            updateHUDUI();
+        }
+
+        function destroyMoonCompletely() {
+            if (state.moonDestroyed) return;
+            state.moonDestroyed = true;
+            state.moonIntegrity = 0;
+
+            const moonWorld = new THREE.Vector3();
+            moonMesh.getWorldPosition(moonWorld);
+            moonMesh.visible = false;
+
+            triggerFlash(0.85);
+            audio.playExplosion(2.0);
+            state.screenShake = 0.45;
+            spawnCinematicExplosion(moonWorld, 1.8, 0xffaa44, false);
+            spawnRockChunks3D(moonWorld, 28, 0.28);
+            updateHUDUI();
+        }
+
+        // SUPERNOVA ÉPICA DE TODO EL SISTEMA SOLAR (SOLO AL DESTRUIR EL SOL CON [6] HAZ OMEGA)
+        function triggerSolarSystemSupernova() {
+            if (state.sunExploded) return;
+            state.sunExploded = true;
+            state.sunIntegrity = 0;
+
+            triggerFlash(1.0);
+            audio.playSupernova();
+            state.screenShake = 1.15;
+
+            sunMesh.visible = false;
+            sunGlow.scale.set(58, 58, 1);
+            sunGlow.material.color.setHex(0x60a5fa);
+            pulsarGroup.visible = true;
+            sunLight.color.setHex(0x93c5fd);
+            sunLight.intensity = 3.2;
+
+            for (let k = 0; k < 4; k++) {
+                const waveSphere = new THREE.Mesh(
+                    new THREE.SphereGeometry(SUN_RADIUS * (1.1 + k * 0.2), 48, 48),
+                    new THREE.MeshBasicMaterial({
+                        color: k % 2 === 0 ? new THREE.Color(2.5, 4.2, 5.5) : new THREE.Color(4.5, 2.2, 0.6),
+                        transparent: true,
+                        opacity: 0.85,
+                        blending: THREE.AdditiveBlending,
+                        side: THREE.DoubleSide,
+                        depthWrite: false
+                    })
+                );
+                waveSphere.position.copy(sunWorldPos);
+                scene.add(waveSphere);
+
+                fxEntities.push({
+                    kind: 'supernovawave',
+                    mesh: waveSphere,
+                    age: 0,
+                    maxAge: 2.6 + k * 0.35,
+                    expandSpeed: 42 + k * 6
+                });
+            }
+
+            spawnRockChunks3D(sunWorldPos, 45, 0.85);
+
+            setTimeout(() => {
+                if (!state.moonDestroyed) {
+                    destroyMoonCompletely();
+                }
+            }, 1050);
+
+            setTimeout(() => {
+                triggerFlash(1.0);
+                audio.playExplosion(2.8);
+                state.screenShake = 1.25;
+
+                burnGrid.fill(1.0);
+                fireGrid.fill(1.0);
+                iceGrid.fill(0.0);
+
+                for (let k = 0; k < 22; k++) {
+                    const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+                    const localPt = dir.clone().multiplyScalar(EARTH_RADIUS);
+                    const worldPt = earthMesh.localToWorld(localPt.clone());
+                    carvePlanetVolume(localPt, 2.45, 1.4, true);
+                    spawnCinematicExplosion(worldPt, 1.85, 0x38bdf8);
+                }
+
+                if (!state.coreExploded) {
+                    triggerCoreCataclysm();
+                }
+                syncDamageTextureAndTelemetry();
+            }, 1450);
+
+            updateHUDUI();
+        }
+
+        function rebuildEarthIndexBuffer() {
+            const newIndices = [];
+            let removedAny = false;
+            for (let i = 0; i < originalIndices.length; i += 3) {
+                const a = originalIndices[i];
+                const b = originalIndices[i + 1];
+                const c = originalIndices[i + 2];
+                if (vertexCarve[a] >= 0.96 && vertexCarve[b] >= 0.96 && vertexCarve[c] >= 0.96) {
+                    removedAny = true;
+                    continue;
+                }
+                newIndices.push(a, b, c);
+            }
+            hasCarvedHoles = removedAny;
+            earthGeo.setIndex(newIndices);
+            earthGeo.computeVertexNormals();
+            geometryNeedsRebuild = false;
+        }
+
+        function carvePlanetVolume(localImpactPt, radius3D, depthStrength, spawnChunks = true) {
+            const posAttr = earthGeo.attributes.position;
+            const carveAttr = earthGeo.attributes.aCarve;
+            const p = new THREE.Vector3();
+            let modified = false;
+            let strippedCount = 0;
+
+            for (let i = 0; i < vertexCount; i++) {
+                p.fromBufferAttribute(posAttr, i);
+                const dist = p.distanceTo(localImpactPt);
+
+                if (dist < radius3D * 1.38) {
+                    const ratio = dist / radius3D;
+                    if (ratio < 1.0) {
+                        const falloff = Math.cos(ratio * Math.PI * 0.5);
+                        const prevCarve = vertexCarve[i];
+                        const nextCarve = Math.min(1.0, prevCarve + depthStrength * falloff);
+                        vertexCarve[i] = nextCarve;
+                        carveAttr.setX(i, nextCarve);
+
+                        if (prevCarve < 0.96 && nextCarve >= 0.96) {
+                            strippedCount++;
+                        }
+
+                        // Hundir vértice hacia el manto (de R=5.0 hasta R=4.52)
+                        const targetR = EARTH_RADIUS - nextCarve * 0.48;
+                        p.normalize().multiplyScalar(targetR);
+                        posAttr.setXYZ(i, p.x, p.y, p.z);
+                        modified = true;
+                    } else if (vertexCarve[i] < 0.85) {
+                        const rimT = (ratio - 1.0) / 0.38;
+                        const rimLift = depthStrength * 0.11 * Math.sin(rimT * Math.PI);
+                        const curLen = p.length();
+                        p.normalize().multiplyScalar(Math.min(EARTH_RADIUS * 1.04, curLen + rimLift));
+                        posAttr.setXYZ(i, p.x, p.y, p.z);
+                        modified = true;
+                    }
+                }
+            }
+
+            if (modified) {
+                posAttr.needsUpdate = true;
+                carveAttr.needsUpdate = true;
+                geometryNeedsRebuild = true;
+            }
+
+            if (spawnChunks && strippedCount > 0) {
+                const worldPt = earthMesh.localToWorld(localImpactPt.clone());
+                spawnRockChunks3D(worldPt, Math.min(14, Math.ceil(strippedCount * 0.25)), 0.22);
+            }
+        }
+
+        function injectSurfaceDisaster(uv, radiusCells, burnAdd, fireAdd, iceAdd, vaporizeOcean = false) {
+            const cx = Math.floor(uv.x * GRID_W);
+            const cy = Math.floor((1.0 - uv.y) * GRID_H);
+            const latSin = Math.max(0.22, Math.sin((1.0 - uv.y) * Math.PI));
+            const rx = Math.min(Math.floor(GRID_W * 0.35), Math.ceil(radiusCells / latSin));
+            const ry = Math.ceil(radiusCells);
+
+            for (let dy = -ry; dy <= ry; dy++) {
+                const ny = cy + dy;
+                if (ny < 0 || ny >= GRID_H) continue;
+
+                for (let dx = -rx; dx <= rx; dx++) {
+                    const normDist = Math.sqrt((dx * latSin) ** 2 + dy ** 2) / radiusCells;
+                    if (normDist <= 1.0) {
+                        const nx = (cx + dx + GRID_W) % GRID_W;
+                        const idx = ny * GRID_W + nx;
+                        const falloff = Math.pow(1.0 - normDist, 1.35);
+                        const isLand = landGrid[idx] > 0.5;
+
+                        if (iceAdd > 0) {
+                            iceGrid[idx] = Math.min(1.0, iceGrid[idx] + iceAdd * falloff);
+                            fireGrid[idx] = Math.max(0.0, fireGrid[idx] - iceAdd * 1.2 * falloff);
+                            burnGrid[idx] = Math.max(0.0, burnGrid[idx] - iceAdd * 0.45 * falloff);
+                        } else {
+                            // En océanos, las armas normales apenas dejan vapor/calor superficial salvo en el centro exacto
+                            const surfaceFactor = (isLand || vaporizeOcean || state.brokenMode)
+                                ? 1.0
+                                : Math.max(0.0, 1.0 - normDist * 1.45) * 0.45;
+                            burnGrid[idx] = Math.min(1.0, burnGrid[idx] + burnAdd * falloff * surfaceFactor);
+                            fireGrid[idx] = Math.min(1.0, fireGrid[idx] + fireAdd * falloff * (isLand || vaporizeOcean ? 1.0 : 0.25));
+                            iceGrid[idx] = Math.max(0.0, iceGrid[idx] - (burnAdd + fireAdd) * falloff);
+                        }
+                    }
+                }
+            }
+            damageTextureDirty = true;
+        }
+
+        // Detonación Catastrófica del Núcleo cuando Integridad del Núcleo llega a 0%
+        function triggerCoreCataclysm() {
+            if (state.coreExploded) return;
+            state.coreExploded = true;
+            state.coreIntegrity = 0;
+
+            triggerFlash(1.0);
+            audio.playExplosion(2.6);
+            audio.playRumble();
+            state.screenShake = 0.75;
+
+            // Fracturar y volar enormes secciones de corteza en múltiples puntos del planeta
+            for (let k = 0; k < 14; k++) {
+                const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+                const localPt = dir.clone().multiplyScalar(EARTH_RADIUS);
+                const worldPt = earthMesh.localToWorld(localPt.clone());
+
+                carvePlanetVolume(localPt, 2.35, 1.35, true);
+                const uv = worldToEarthUV(worldPt);
+                injectSurfaceDisaster(uv, 18, 0.95, 1.0, 0);
+                spawnCinematicExplosion(worldPt, 1.75, 0x38bdf8);
+            }
+
+            // Onda supernova ecuatorial
+            spawnShockwave(new THREE.Vector3(EARTH_RADIUS, 0, 0), 0x38bdf8, 5.5, 1.6);
+            spawnShockwave(new THREE.Vector3(-EARTH_RADIUS, 0, 0), 0xff8822, 5.5, 1.6);
+
+            // Ocultar núcleos destruidos dejando un remanente hueco ardiente
+            innerCoreMesh.visible = false;
+            outerCoreMesh.visible = false;
+            syncDamageTextureAndTelemetry();
+        }
+
+        let propTimer = 0;
+        function stepDisasterPropagation(dt) {
+            propTimer += dt;
+            if (propTimer < 0.11) return;
+            propTimer = 0;
+
+            let anyChange = false;
+            const spreadChance = state.brokenMode ? 0.36 : 0.16;
+            const nextFire = new Float32Array(fireGrid);
+            const nextIce = new Float32Array(iceGrid);
+
+            for (let y = 0; y < GRID_H; y++) {
+                const rowOffset = y * GRID_W;
+                for (let x = 0; x < GRID_W; x++) {
+                    const idx = rowOffset + x;
+                    const f = fireGrid[idx];
+                    const ice = iceGrid[idx];
+
+                    if (f > 0.05) {
+                        anyChange = true;
+                        // El fuego calcinante deja cicatriz y pierde energía de forma natural para no incendiar todo el globo
+                        burnGrid[idx] = Math.min(1.0, burnGrid[idx] + f * 0.085);
+                        nextFire[idx] = Math.max(0.0, f * 0.86 - 0.018);
+
+                        if (f > 0.34 && Math.random() < spreadChance) {
+                            const dir = Math.floor(Math.random() * 4);
+                            const nx = dir === 0 ? (x + 1) % GRID_W : dir === 1 ? (x - 1 + GRID_W) % GRID_W : x;
+                            const ny = dir === 2 ? Math.min(GRID_H - 1, y + 1) : dir === 3 ? Math.max(0, y - 1) : y;
+                            const nIdx = ny * GRID_W + nx;
+                            const neighborIsLand = landGrid[nIdx] > 0.5 || state.brokenMode;
+
+                            // El incendio solo se propaga localmente en continentes (frena en los océanos) y sin amplificarse
+                            if (neighborIsLand && burnGrid[nIdx] < 0.72 && nextFire[nIdx] < f * 0.65) {
+                                nextFire[nIdx] = Math.min(0.88, Math.max(nextFire[nIdx], f * 0.58));
+                                nextIce[nIdx] = Math.max(0.0, nextIce[nIdx] - 0.25);
+                            }
+                        }
+                    }
+
+                    if (ice > 0.32 && ice < 0.96) {
+                        if (Math.random() < spreadChance * 0.55) {
+                            anyChange = true;
+                            const dir = Math.floor(Math.random() * 4);
+                            const nx = dir === 0 ? (x + 1) % GRID_W : dir === 1 ? (x - 1 + GRID_W) % GRID_W : x;
+                            const ny = dir === 2 ? Math.min(GRID_H - 1, y + 1) : dir === 3 ? Math.max(0, y - 1) : y;
+                            const nIdx = ny * GRID_W + nx;
+
+                            if (nextFire[nIdx] < 0.15 && nextIce[nIdx] < ice * 0.72) {
+                                nextIce[nIdx] = Math.min(0.92, nextIce[nIdx] + 0.08);
+                                burnGrid[nIdx] = Math.max(0.0, burnGrid[nIdx] - 0.08);
+                            }
+                        }
+                    }
+                }
+            }
+
+            fireGrid.set(nextFire);
+            iceGrid.set(nextIce);
+
+            if (anyChange || damageTextureDirty) {
+                syncDamageTextureAndTelemetry();
+                damageTextureDirty = false;
+            }
+        }
+
+        function syncDamageTextureAndTelemetry() {
+            let totalBurn = 0;
+            let totalIce = 0;
+
+            for (let y = 0; y < DMG_H; y++) {
+                const gy = Math.min(GRID_H - 1, Math.floor(((DMG_H - 1 - y) / DMG_H) * GRID_H));
+                const gRow = gy * GRID_W;
+                const dRow = y * DMG_W;
+
+                for (let x = 0; x < DMG_W; x++) {
+                    const gx = Math.floor((x / DMG_W) * GRID_W);
+                    const gIdx = gRow + gx;
+                    const dIdx = (dRow + x) * 4;
+
+                    damageData[dIdx] = Math.min(255, Math.floor(burnGrid[gIdx] * 255));
+                    damageData[dIdx + 1] = Math.min(255, Math.floor(fireGrid[gIdx] * 255));
+                    damageData[dIdx + 2] = Math.min(255, Math.floor(iceGrid[gIdx] * 255));
+                    damageData[dIdx + 3] = 255;
+                }
+            }
+            damageTexture.needsUpdate = true;
+
+            for (let i = 0; i < GRID_SIZE; i++) {
+                totalBurn += burnGrid[i];
+                totalIce += iceGrid[i];
+            }
+
+            let strippedVerts = 0;
+            for (let i = 0; i < vertexCount; i++) {
+                if (vertexCarve[i] >= 0.96) strippedVerts++;
+            }
+            const strippedRatio = strippedVerts / vertexCount;
+
+            const burnRatio = totalBurn / GRID_SIZE;
+            const iceRatio = totalIce / GRID_SIZE;
+            const coreLoss = (100.0 - state.coreIntegrity) / 100.0;
+
+            const destroyed = Math.min(100, (burnRatio * 0.72 + strippedRatio * 1.45) * 100);
+            const mass = Math.max(0, 100 - strippedRatio * 100 - burnRatio * 18);
+            const popLossFactor = Math.min(1.0, burnRatio * 1.45 + strippedRatio * 2.2 + iceRatio * 0.95 + (state.coreExploded ? 1.0 : 0));
+
+            state.destroyedPct = destroyed;
+            state.massIntegrity = mass;
+            state.population = Math.max(0, Math.floor(8100000000 * (1.0 - popLossFactor)));
+            state.temperature = 15.0 + burnRatio * 1650 + strippedRatio * 2200 + coreLoss * 450 - iceRatio * 145;
+
+            updateHUDUI(burnRatio, strippedRatio, iceRatio);
+        }
+
+        const elPop = document.getElementById('hud-pop');
+        const elMass = document.getElementById('hud-mass');
+        const elCore = document.getElementById('hud-core');
+        const elCelestialVal = document.getElementById('hud-celestial-val');
+        const elBarPop = document.getElementById('bar-pop');
+        const elBarMass = document.getElementById('bar-mass');
+        const elBarCore = document.getElementById('bar-core');
+        const elBarMoon = document.getElementById('bar-moon');
+        const elBarSun = document.getElementById('bar-sun');
+        const elStatusText = document.getElementById('status-text');
+        const elStatusDot = document.getElementById('status-dot');
+
+        function formatPopCompact(n) {
+            if (n <= 0) return 'EXTINTA';
+            if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+            if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+            if (n >= 1e3) return (n / 1e3).toFixed(0) + 'K';
+            return n.toString();
+        }
+
+        function updateHUDUI(burnRatio = 0, strippedRatio = 0, iceRatio = 0) {
+            elPop.textContent = formatPopCompact(state.population);
+            elBarPop.style.width = `${(state.population / 8100000000) * 100}%`;
+
+            elMass.textContent = state.massIntegrity.toFixed(0) + '%';
+            elBarMass.style.width = `${state.massIntegrity}%`;
+            elMass.className = state.massIntegrity > 60
+                ? 'font-mono-num font-bold text-emerald-400'
+                : state.massIntegrity > 25
+                    ? 'font-mono-num font-bold text-amber-400'
+                    : 'font-mono-num font-bold text-rose-500';
+            elBarMass.className = state.massIntegrity > 60
+                ? 'h-full bg-emerald-400 transition-all duration-150'
+                : state.massIntegrity > 25
+                    ? 'h-full bg-amber-400 transition-all duration-150'
+                    : 'h-full bg-rose-500 transition-all duration-150';
+
+            elCore.textContent = state.coreIntegrity.toFixed(0) + '%';
+            elBarCore.style.width = `${state.coreIntegrity}%`;
+            elCore.className = state.coreIntegrity > 50
+                ? 'font-mono-num font-bold text-cyan-300'
+                : 'font-mono-num font-bold text-rose-400';
+
+            elCelestialVal.textContent = `${state.moonIntegrity.toFixed(0)}% / ${state.sunIntegrity.toFixed(0)}%`;
+            elBarMoon.style.width = `${state.moonIntegrity * 0.5}%`;
+            elBarSun.style.width = `${state.sunIntegrity * 0.5}%`;
+
+            if (state.sunExploded) {
+                elStatusText.textContent = 'SUPERNOVA SOLAR • SISTEMA ANIQUILADO';
+                elStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping';
+            } else if (state.coreExploded) {
+                elStatusText.textContent = 'NÚCLEO TERRESTRE DETONADO';
+                elStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping';
+            } else if (state.sunIntegrity < 99) {
+                elStatusText.textContent = `COLAPSO SOLAR INMINENTE (${state.sunIntegrity.toFixed(0)}%)`;
+                elStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping';
+            } else if (state.moonDestroyed) {
+                elStatusText.textContent = 'LUNA PULVERIZADA EN ÓRBITA';
+                elStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse';
+            } else if (strippedRatio > 0.25 || burnRatio > 0.25) {
+                elStatusText.textContent = 'DEVASTACIÓN PLANETARIA EN CURSO';
+                elStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse';
+            } else {
+                elStatusText.textContent = 'SISTEMA SOLAR ESTABLE';
+                elStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+            }
+
+            const doom = Math.min(1.0, burnRatio * 1.4 + strippedRatio * 1.8);
+            earthMat.uniforms.uGlobalHeat.value = doom;
+            atmosMat.uniforms.uDoomFactor.value = doom;
+        }
+
+        /**
+         * ============================================================================
+         * 10. EXPLOSIONES CINEMATOGRÁFICAS MULTICAPA Y EFECTOS DE DISPARO AVANZADOS
+         * ============================================================================
+         */
+        const fxEntities = [];
+
+        // Explosión cinematográfica completa (Núcleo HDR + Penachos GLSL + Anillo Mach + Ondas + Fragmentos Balísticos + Luz Puntual)
+        function spawnCinematicExplosion(worldPt, scale = 1.0, tintHex = 0xff6611, snapToEarth = true) {
+            const n = worldPt.clone().normalize();
+            const origin = snapToEarth ? n.clone().multiplyScalar(EARTH_RADIUS + 0.05) : worldPt.clone();
+
+            // a) Núcleo de destello cegador HDR blanco-amarillo
+            const flashBall = new THREE.Mesh(
+                new THREE.SphereGeometry(0.32 * scale, 24, 24),
+                new THREE.MeshBasicMaterial({
+                    color: new THREE.Color(5.0, 4.2, 2.5),
+                    transparent: true,
+                    opacity: 1.0
+                })
+            );
+            flashBall.position.copy(origin);
+            scene.add(flashBall);
+            fxEntities.push({
+                kind: 'flashball',
+                mesh: flashBall,
+                age: 0,
+                maxAge: 0.26,
+                maxScale: 2.5 * scale
+            });
+
+            // b) Toroide de choque volumétrico (Anillo de Mach ardiente)
+            const machTorus = new THREE.Mesh(
+                new THREE.TorusGeometry(0.24 * scale, 0.065 * scale, 16, 48),
+                new THREE.MeshBasicMaterial({
+                    color: new THREE.Color(3.2, 1.5, 0.35),
+                    transparent: true,
+                    opacity: 0.92,
+                    blending: THREE.AdditiveBlending
+                })
+            );
+            machTorus.position.copy(origin).addScaledVector(n, 0.08);
+            machTorus.lookAt(origin.clone().addScaledVector(n, 3));
+            scene.add(machTorus);
+            fxEntities.push({
+                kind: 'shockwave',
+                mesh: machTorus,
+                age: 0,
+                maxAge: 0.62,
+                maxScale: 4.6 * scale
+            });
+
+            // c) Penachos volumétricos de plasma turbulento GLSL
+            const plumeCount = Math.min(6, Math.max(3, Math.round(4 * scale)));
+            for (let i = 0; i < plumeCount; i++) {
+                const offset = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+                    .normalize().multiplyScalar(0.18 * scale * i);
+                const plumeMesh = new THREE.Mesh(
+                    new THREE.IcosahedronGeometry(0.35 * scale * (1 - i * 0.08), 3),
+                    createPlasmaPlumeMaterial(tintHex)
+                );
+                plumeMesh.position.copy(origin).add(offset).addScaledVector(n, 0.14 * i * scale);
+                scene.add(plumeMesh);
+
+                fxEntities.push({
+                    kind: 'plume',
+                    mesh: plumeMesh,
+                    normal: n.clone(),
+                    riseSpeed: (0.55 + i * 0.28) * scale,
+                    age: 0,
+                    maxAge: (0.9 + i * 0.18) * Math.sqrt(scale),
+                    maxScale: (2.5 + i * 0.38) * scale
+                });
+            }
+
+            // d) Onda de choque supersónica + anillo de presión atmosférica
+            spawnShockwave(origin, tintHex, 2.4 * scale, 0.78, snapToEarth);
+            spawnShockwave(origin, 0xe0f2fe, 3.4 * scale, 0.95, snapToEarth);
+
+            // e) Chispas incandescentes de alta velocidad y fragmentos balísticos con reimpacto
+            spawnSparks(origin, Math.floor(60 * scale), 0xffbb44, 4.8 * Math.sqrt(scale));
+            if (snapToEarth) {
+                spawnBallisticDebris(origin, Math.min(22, Math.floor(10 * scale)), scale);
+            }
+
+            // f) Luz puntual dinámica de corta duración (0.38s)
+            const pLight = new THREE.PointLight(tintHex, 10.0 * scale, 11.0 * scale);
+            pLight.position.copy(origin).addScaledVector(n, 0.5);
+            scene.add(pLight);
+            fxEntities.push({
+                kind: 'pointlight',
+                light: pLight,
+                initialIntensity: 10.0 * scale,
+                age: 0,
+                maxAge: 0.38
+            });
+        }
+
+        // Destello en boca de disparo (Muzzle Flash orbital)
+        function spawnMuzzleFlash(originWorld, targetWorld, colorHex = 0xff5522, scale = 1.0) {
+            const flashRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.06 * scale, 0.22 * scale, 32),
+                new THREE.MeshBasicMaterial({
+                    color: colorHex,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.95,
+                    blending: THREE.AdditiveBlending
+                })
+            );
+            flashRing.position.copy(originWorld);
+            flashRing.lookAt(targetWorld);
+            scene.add(flashRing);
+
+            fxEntities.push({
+                kind: 'shockwave',
+                mesh: flashRing,
+                age: 0,
+                maxAge: 0.32,
+                maxScale: 2.8 * scale
+            });
+            spawnSparks(originWorld, 12, colorHex, 2.4);
+        }
+
+        // Shader GLSL para penachos volumétricos de plasma turbulento con bordes de hollín
+        function createPlasmaPlumeMaterial(tintHex = 0xff6611) {
+            return new THREE.ShaderMaterial({
+                transparent: true,
+                depthWrite: false,
+                uniforms: {
+                    uProgress: { value: 0.0 },
+                    uSeed: { value: Math.random() * 100.0 },
+                    uTint: { value: new THREE.Color(tintHex) }
+                },
+                vertexShader: `
+                    varying vec3 vNormal;
+                    varying vec3 vPos;
+                    uniform float uProgress;
+                    uniform float uSeed;
+                    void main() {
+                        vNormal = normalize(normalMatrix * normal);
+                        vPos = position;
+                        float billow = sin(position.x * 5.0 + uSeed) * cos(position.y * 5.0 - uSeed) * 0.18 * uProgress;
+                        vec3 displaced = position * (1.0 + billow);
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uProgress;
+                    uniform float uSeed;
+                    uniform vec3 uTint;
+                    varying vec3 vNormal;
+                    varying vec3 vPos;
+
+                    float hash(vec3 p) {
+                        p = fract(p * 0.3183099 + 0.1);
+                        p *= 17.0;
+                        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+                    }
+                    float noise(vec3 x) {
+                        vec3 i = floor(x);
+                        vec3 f = fract(x);
+                        f = f * f * (3.0 - 2.0 * f);
+                        return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                                       mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                                   mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                                       mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+                    }
+                    void main() {
+                        float turb = noise(vPos * 3.2 + vec3(uSeed, uProgress * 3.0, -uSeed));
+                        float heat = clamp((1.0 - uProgress * 1.15) + (turb - 0.45) * 0.65, 0.0, 1.0);
+
+                        vec3 whiteHot = vec3(3.8, 3.4, 2.2);
+                        vec3 orangePlasma = uTint * 2.6;
+                        vec3 crimson = vec3(0.85, 0.12, 0.02);
+                        vec3 darkSoot = vec3(0.06, 0.05, 0.05);
+
+                        vec3 col = mix(darkSoot, crimson, smoothstep(0.15, 0.42, heat));
+                        col = mix(col, orangePlasma, smoothstep(0.42, 0.72, heat));
+                        col = mix(col, whiteHot, smoothstep(0.72, 0.96, heat));
+
+                        float edgeSoft = pow(abs(dot(vNormal, vec3(0.0, 0.0, 1.0))), 0.75);
+                        float alpha = clamp((1.0 - pow(uProgress, 1.5)) * (0.55 + turb * 0.55) * (0.4 + 0.6 * edgeSoft), 0.0, 1.0);
+                        gl_FragColor = vec4(col, alpha);
+                    }
+                `
+            });
+        }
+
+        // Fragmentos balísticos con estela que salen despedidos y vuelven a caer generando micro-impactos
+        function spawnBallisticDebris(originWorld, count, scale = 1.0) {
+            const n = originWorld.clone().normalize();
+            for (let i = 0; i < count; i++) {
+                const tangent = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+                    .cross(n).normalize();
+                const speed = (2.8 + Math.random() * 3.8) * Math.sqrt(scale);
+                const vel = n.clone().multiplyScalar(speed * (0.75 + Math.random() * 0.6))
+                    .addScaledVector(tangent, speed * (0.65 + Math.random() * 0.8));
+
+                const shard = new THREE.Mesh(
+                    new THREE.OctahedronGeometry(0.065 * Math.sqrt(scale), 0),
+                    new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.5, 0.3) })
+                );
+                shard.position.copy(originWorld).addScaledVector(n, 0.12);
+                scene.add(shard);
+
+                fxEntities.push({
+                    kind: 'ballistic',
+                    mesh: shard,
+                    vel: vel,
+                    age: 0,
+                    maxAge: 2.2,
+                    scale: scale
+                });
+            }
+        }
+
+        function spawnRockChunks3D(originWorld, count, baseSize = 0.25) {
+            const normal = originWorld.clone().normalize();
+            for (let i = 0; i < count; i++) {
+                const geo = new THREE.DodecahedronGeometry(baseSize * (0.6 + Math.random() * 0.9), 1);
+                const pos = geo.attributes.position;
+                for (let k = 0; k < pos.count; k++) {
+                    const v = new THREE.Vector3().fromBufferAttribute(pos, k);
+                    v.multiplyScalar(0.75 + Math.random() * 0.55);
+                    pos.setXYZ(k, v.x, v.y, v.z);
+                }
+                geo.computeVertexNormals();
+
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0x261c18,
+                    emissive: 0xff5500,
+                    emissiveIntensity: 1.5,
+                    roughness: 0.85
+                });
+                const chunk = new THREE.Mesh(geo, mat);
+                chunk.position.copy(originWorld).add(
+                    new THREE.Vector3((Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.35)
+                );
+
+                const vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 2.2,
+                    (Math.random() - 0.5) * 2.2,
+                    (Math.random() - 0.5) * 2.2
+                ).normalize().add(normal.clone().multiplyScalar(1.25)).normalize().multiplyScalar(2.6 + Math.random() * 3.8);
+
+                scene.add(chunk);
+                fxEntities.push({
+                    kind: 'chunk',
+                    mesh: chunk,
+                    vel: vel,
+                    rotVel: new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6),
+                    age: 0,
+                    maxAge: 2.2 + Math.random() * 1.2
+                });
+            }
+        }
+
+        function spawnShockwave(worldPt, colorHex = 0xff7722, maxScale = 2.0, duration = 0.75, snapToEarth = true) {
+            const n = worldPt.clone().normalize();
+            const ring = new THREE.Mesh(
+                new THREE.RingGeometry(0.12, 0.24, 48),
+                new THREE.MeshBasicMaterial({
+                    color: colorHex,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.92,
+                    blending: THREE.AdditiveBlending
+                })
+            );
+            if (snapToEarth) {
+                ring.position.copy(n).multiplyScalar(EARTH_RADIUS + 0.06);
+                ring.lookAt(n.clone().multiplyScalar(EARTH_RADIUS + 3));
+            } else {
+                ring.position.copy(worldPt);
+                ring.lookAt(camera.position);
+            }
+            scene.add(ring);
+
+            fxEntities.push({
+                kind: 'shockwave',
+                mesh: ring,
+                age: 0,
+                maxAge: duration,
+                maxScale: maxScale * 5.2
+            });
+        }
+
+        function spawnSparks(worldPt, count = 40, colorHex = 0xff8822, speed = 3.5) {
+            const n = worldPt.clone().normalize();
+            const positions = new Float32Array(count * 3);
+            const vels = [];
+
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = worldPt.x;
+                positions[i * 3 + 1] = worldPt.y;
+                positions[i * 3 + 2] = worldPt.z;
+
+                const dir = new THREE.Vector3(
+                    (Math.random() - 0.5) * 2,
+                    (Math.random() - 0.5) * 2,
+                    (Math.random() - 0.5) * 2
+                ).normalize().add(n.clone().multiplyScalar(0.8)).normalize();
+
+                vels.push(dir.multiplyScalar(speed * (0.4 + Math.random() * 0.9)));
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({
+                color: colorHex,
+                size: 0.14,
+                transparent: true,
+                opacity: 1.0,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+            const pts = new THREE.Points(geo, mat);
+            scene.add(pts);
+
+            fxEntities.push({
+                kind: 'sparks',
+                mesh: pts,
+                vels: vels,
+                age: 0,
+                maxAge: 0.65 + Math.random() * 0.35
+            });
+        }
+
+        // Haces continuos mejorados: Núcleo + Halo Exterior + Espiral Helicoidal de Energía + Destello de Impacto
+        const cylUnit = new THREE.CylinderGeometry(1, 1, 1, 16, 1, true);
+        cylUnit.translate(0, 0.5, 0);
+        cylUnit.rotateX(Math.PI / 2);
+
+        const beamGroup = new THREE.Group();
+        const beamCore = new THREE.Mesh(cylUnit, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        const beamOuter = new THREE.Mesh(cylUnit, new THREE.MeshBasicMaterial({
+            color: 0xff3b1f,
+            transparent: true,
+            opacity: 0.78,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide
+        }));
+
+        // Hélice espiral animada alrededor del haz principal
+        const spiralPoints = [];
+        for (let i = 0; i <= 80; i++) {
+            const t = i / 80;
+            const ang = t * Math.PI * 10;
+            spiralPoints.push(new THREE.Vector3(Math.cos(ang), Math.sin(ang), t));
+        }
+        const spiralCurve = new THREE.CatmullRomCurve3(spiralPoints);
+        const beamSpiral = new THREE.Mesh(
+            new THREE.TubeGeometry(spiralCurve, 80, 0.14, 8, false),
+            new THREE.MeshBasicMaterial({
+                color: 0xffaa44,
+                transparent: true,
+                opacity: 0.88,
+                blending: THREE.AdditiveBlending
+            })
+        );
+
+        // Esfera de impacto incandescente en la punta del láser
+        const beamImpactFlare = new THREE.Mesh(
+            new THREE.SphereGeometry(0.24, 16, 16),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(4.0, 3.2, 1.8), transparent: true, opacity: 0.95 })
+        );
+        beamImpactFlare.visible = false;
+        scene.add(beamImpactFlare);
+
+        beamGroup.add(beamCore, beamOuter, beamSpiral);
+        beamGroup.visible = false;
+        scene.add(beamGroup);
+
+        // Anillos holográficos de entrada/salida en la corteza para [8] Lanza Núcleo (sin daño superficial)
+        const coreRingGeo = new THREE.RingGeometry(0.16, 0.24, 36);
+        const coreEntryRing = new THREE.Mesh(
+            coreRingGeo,
+            new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending })
+        );
+        const coreExitRing = new THREE.Mesh(
+            coreRingGeo,
+            new THREE.MeshBasicMaterial({ color: 0x818cf8, side: THREE.DoubleSide, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending })
+        );
+        coreEntryRing.visible = false;
+        coreExitRing.visible = false;
+        scene.add(coreEntryRing, coreExitRing);
+
+        // [2] Asteroide Exterminador (funciona en Tierra, Luna o se vaporiza en el Sol)
+        function launchAsteroid(targetWorldPt, targetType = 'earth') {
+            const mult = state.brokenMode ? 2.4 : 1.0;
+            const n = targetWorldPt.clone().normalize();
+            const tangent = new THREE.Vector3(0.3, 0.85, -0.4).cross(n).normalize();
+            const startPos = targetWorldPt.clone().add(n.clone().multiplyScalar(18.0)).add(tangent.clone().multiplyScalar(6.5));
+
+            spawnMuzzleFlash(startPos, targetWorldPt, 0xff8822, 1.4);
+
+            const geo = new THREE.DodecahedronGeometry(0.48 * Math.sqrt(mult), 2);
+            const asteroid = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+                color: 0x3b2c25,
+                emissive: 0xff5500,
+                emissiveIntensity: 1.8
+            }));
+            asteroid.position.copy(startPos);
+            scene.add(asteroid);
+
+            fxEntities.push({
+                kind: 'asteroid',
+                mesh: asteroid,
+                start: startPos,
+                end: targetWorldPt.clone(),
+                targetType: targetType,
+                t: 0,
+                speed: 1.5,
+                mult: mult
+            });
+        }
+
+        // [3] Enjambre Nuclear MIRV x12
+        function launchMIRVSwarm(targetWorldPt, targetType = 'earth') {
+            const mult = state.brokenMode ? 2.2 : 1.0;
+            const n = targetWorldPt.clone().normalize();
+            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+            const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+
+            for (let i = 0; i < 12; i++) {
+                setTimeout(() => {
+                    const angle = (i / 12) * Math.PI * 2;
+                    const spread = i === 0 ? 0.0 : (0.07 + Math.random() * 0.14) * Math.sqrt(mult);
+                    const offset = right.clone().multiplyScalar(Math.cos(angle) * spread)
+                        .add(up.clone().multiplyScalar(Math.sin(angle) * spread));
+
+                    let finalPt = targetWorldPt.clone();
+                    if (targetType === 'earth') {
+                        finalPt = n.clone().add(offset).normalize().multiplyScalar(EARTH_RADIUS);
+                    } else if (targetType === 'moon' && !state.moonDestroyed) {
+                        const moonCenter = new THREE.Vector3();
+                        moonMesh.getWorldPosition(moonCenter);
+                        const localOff = targetWorldPt.clone().sub(moonCenter).normalize().add(offset).normalize();
+                        finalPt = moonCenter.addScaledVector(localOff, MOON_RADIUS);
+                    }
+
+                    const startPt = camera.position.clone()
+                        .add(right.clone().multiplyScalar((Math.random() - 0.5) * 4.5))
+                        .add(up.clone().multiplyScalar((Math.random() - 0.5) * 4.5));
+                    const ctrlPt = startPt.clone().lerp(finalPt, 0.5).addScaledVector(up, 3.2);
+
+                    spawnMuzzleFlash(startPt, finalPt, 0xfbbf24, 0.65);
+
+                    const warhead = new THREE.Mesh(
+                        new THREE.ConeGeometry(0.08, 0.34, 8),
+                        new THREE.MeshBasicMaterial({ color: new THREE.Color(3.5, 3.0, 1.2) })
+                    );
+                    warhead.geometry.rotateX(Math.PI / 2);
+                    warhead.position.copy(startPt);
+                    scene.add(warhead);
+
+                    fxEntities.push({
+                        kind: 'mirv',
+                        mesh: warhead,
+                        p0: startPt,
+                        p1: ctrlPt,
+                        p2: finalPt,
+                        targetType: targetType,
+                        t: 0,
+                        speed: 1.4 + Math.random() * 0.35,
+                        mult: mult
+                    });
+                }, i * 55);
+            }
+        }
+
+        // [5] Singularidad (Agujero Negro)
+        function spawnBlackHole(targetWorldPt) {
+            audio.playRumble();
+            const mult = state.brokenMode ? 2.1 : 1.0;
+            const n = targetWorldPt.clone().normalize();
+            const bhPos = n.clone().multiplyScalar(EARTH_RADIUS + 1.15);
+
+            const group = new THREE.Group();
+            group.position.copy(bhPos);
+            group.lookAt(new THREE.Vector3(0, 0, 0));
+
+            const horizon = new THREE.Mesh(
+                new THREE.SphereGeometry(0.58 * mult, 32, 32),
+                new THREE.MeshBasicMaterial({ color: 0x000000 })
+            );
+            const photonRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.60 * mult, 0.70 * mult, 48),
+                new THREE.MeshBasicMaterial({ color: 0xf3e8ff, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+            );
+            const disk = new THREE.Mesh(
+                new THREE.RingGeometry(0.72 * mult, 1.95 * mult, 64),
+                new THREE.MeshBasicMaterial({
+                    color: 0xa855f7,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.92,
+                    blending: THREE.AdditiveBlending
+                })
+            );
+            disk.rotation.x = Math.PI / 2.3;
+
+            group.add(horizon, photonRing, disk);
+            scene.add(group);
+
+            fxEntities.push({
+                kind: 'blackhole',
+                mesh: group,
+                disk: disk,
+                targetPt: targetWorldPt.clone(),
+                age: 0,
+                maxAge: 3.4,
+                mult: mult
+            });
+        }
+
+        // [7] Inyector de Fisura Tectónica
+        function spawnTectonicFissures(targetWorldPt) {
+            audio.playRumble();
+            const mult = state.brokenMode ? 2.0 : 1.0;
+            const baseLocal = earthMesh.worldToLocal(targetWorldPt.clone()).normalize();
+            const branchCount = state.brokenMode ? 8 : 5;
+
+            for (let b = 0; b < branchCount; b++) {
+                const randAxis = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+                fxEntities.push({
+                    kind: 'fissure',
+                    dir: baseLocal.clone(),
+                    axis: randAxis,
+                    age: 0,
+                    maxAge: 2.6,
+                    speed: (0.42 + Math.random() * 0.25) * mult,
+                    mult: mult
+                });
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 11. FLOTA ALIENÍGENA DIRIGIBLE ([9] FLOTA ALIEN)
+         * ============================================================================
+         */
+        const alienShips = [];
+        let selectedAlienIndex = 0;
+        const MAX_ALIEN_SHIPS = 4;
+
+        const elFleetPanel = document.getElementById('alien-fleet-panel');
+        const elFleetCount = document.getElementById('fleet-count');
+        const elFleetList = document.getElementById('fleet-ships-list');
+
+        function createAlienSaucerMesh(shipIndex) {
+            const shipGroup = new THREE.Group();
+
+            // Casco superior e inferior metálico iridiscente
+            const hullMat = new THREE.MeshStandardMaterial({
+                color: 0x334155,
+                metalness: 0.88,
+                roughness: 0.22
+            });
+            const upperHull = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.58, 0.14, 32), hullMat);
+            upperHull.position.y = 0.07;
+
+            const lowerHull = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.22, 0.12, 32), hullMat);
+            lowerHull.position.y = -0.06;
+
+            // Cúpula central de plasma esmeralda/violeta
+            const dome = new THREE.Mesh(
+                new THREE.SphereGeometry(0.22, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.5),
+                new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.8, 0.8) })
+            );
+            dome.position.y = 0.11;
+
+            // Anillo gravitacional giratorio con nodos emisivos
+            const gravRing = new THREE.Mesh(
+                new THREE.TorusGeometry(0.66, 0.032, 12, 48),
+                new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 3.2, 0.4) })
+            );
+            gravRing.rotation.x = Math.PI / 2;
+
+            // Aro táctico de selección (visible en cian brillante cuando está seleccionada)
+            const selectRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.84, 0.94, 48),
+                new THREE.MeshBasicMaterial({
+                    color: 0x38bdf8,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.95,
+                    blending: THREE.AdditiveBlending
+                })
+            );
+            selectRing.rotation.x = Math.PI / 2;
+
+            // Haz de bombardeo propio de la nave
+            const shipBeam = new THREE.Mesh(
+                cylUnit,
+                new THREE.MeshBasicMaterial({
+                    color: new THREE.Color(0.7, 3.5, 0.4),
+                    transparent: true,
+                    opacity: 0.85,
+                    blending: THREE.AdditiveBlending
+                })
+            );
+            shipBeam.visible = false;
+            scene.add(shipBeam);
+
+            // Collider invisible más amplio para facilitar hacer clic sobre la nave en el espacio
+            const hitSphere = new THREE.Mesh(
+                new THREE.SphereGeometry(0.95, 12, 12),
+                new THREE.MeshBasicMaterial({ visible: false })
+            );
+            hitSphere.userData.alienIndex = shipIndex;
+
+            shipGroup.add(upperHull, lowerHull, dome, gravRing, selectRing, hitSphere);
+            scene.add(shipGroup);
+
+            return {
+                group: shipGroup,
+                gravRing,
+                selectRing,
+                shipBeam,
+                hitSphere,
+                targetNormalLocal: null,
+                fireCooldown: 0,
+                torpedoCooldown: 0.5
+            };
+        }
+
+        function deployAlienShip(targetWorldPt = null) {
+            if (alienShips.length >= MAX_ALIEN_SHIPS) return;
+            audio.playAlienWarp();
+
+            const idx = alienShips.length;
+            const ship = createAlienSaucerMesh(idx);
+
+            // Aparición desde portal hiperespacial
+            const spawnDir = targetWorldPt
+                ? targetWorldPt.clone().normalize()
+                : new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+
+            const startPos = spawnDir.clone().multiplyScalar(14.5).add(
+                new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4)
+            );
+            ship.group.position.copy(startPos);
+
+            if (targetWorldPt) {
+                ship.targetNormalLocal = earthMesh.worldToLocal(targetWorldPt.clone()).normalize();
+            } else {
+                ship.targetNormalLocal = spawnDir.clone();
+            }
+
+            alienShips.push(ship);
+            selectedAlienIndex = idx;
+            updateAlienFleetUI();
+        }
+
+        function orderAlienAttack(targetWorldPt) {
+            const localNorm = earthMesh.worldToLocal(targetWorldPt.clone()).normalize();
+
+            // Si hay menos de 4 naves y todas tienen ya objetivo o no hay naves, desplegar una nueva al punto
+            if (alienShips.length === 0) {
+                deployAlienShip(targetWorldPt);
+                return;
+            }
+
+            // Si se acaba de pulsar con el arma activa y hay menos de 4 naves, desplegar si la seleccionada ya está atacando otro punto lejano, o redirigir la seleccionada
+            const activeShip = alienShips[selectedAlienIndex];
+            if (activeShip) {
+                activeShip.targetNormalLocal = localNorm;
+                audio.playAlienWarp();
+                spawnShockwave(targetWorldPt, 0xa3e635, 1.1, 0.55);
+            }
+            updateAlienFleetUI();
+        }
+
+        function recallAlienFleet() {
+            while (alienShips.length > 0) {
+                const s = alienShips.pop();
+                scene.remove(s.group);
+                scene.remove(s.shipBeam);
+            }
+            selectedAlienIndex = 0;
+            updateAlienFleetUI();
+        }
+
+        function updateAlienFleetUI() {
+            elFleetCount.textContent = alienShips.length.toString();
+            const showPanel = state.weapon === 'alienfleet' || alienShips.length > 0;
+            elFleetPanel.classList.toggle('hidden', !showPanel);
+
+            elFleetList.innerHTML = '';
+            for (let i = 0; i < MAX_ALIEN_SHIPS; i++) {
+                const exists = i < alienShips.length;
+                const isSelected = exists && i === selectedAlienIndex;
+                const btn = document.createElement('button');
+                btn.className = `px-1.5 py-1 rounded text-[10px] font-hud font-bold border transition ${
+                    isSelected
+                        ? 'bg-cyan-500/35 border-cyan-300 text-white shadow-sm shadow-cyan-400/50'
+                        : exists
+                            ? 'bg-lime-500/20 border-lime-400/40 text-lime-200 hover:border-cyan-300'
+                            : 'bg-slate-900/60 border-slate-700/60 text-slate-500'
+                }`;
+                btn.textContent = exists ? `NAVE ${i + 1}` : `VACÍO`;
+                btn.addEventListener('click', (e) => {
+                    e.currentTarget.blur();
+                    if (exists) {
+                        selectedAlienIndex = i;
+                        selectWeapon('alienfleet');
+                    } else {
+                        deployAlienShip(state.aimHit ? state.aimHit.point : null);
+                        selectWeapon('alienfleet');
+                    }
+                    updateAlienFleetUI();
+                });
+                elFleetList.appendChild(btn);
+            }
+        }
+
+        document.getElementById('btn-spawn-alien').addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            deployAlienShip(state.aimHit ? state.aimHit.point : null);
+        });
+
+        document.getElementById('btn-recall-aliens').addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            recallAlienFleet();
+        });
+
+        /**
+         * ============================================================================
+         * 12. PUNTERÍA POR RATÓN (TIERRA, LUNA Y SOL), SELECCIÓN Y DISPARO [ESPACIO]
+         * ============================================================================
+         */
+        const raycaster = new THREE.Raycaster();
+        const mouseNDC = new THREE.Vector2(0, 0);
+        const lastPointerPx = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+        const elCursorCrosshair = document.getElementById('cursor-crosshair');
+        const elCoordReadout = document.getElementById('coord-readout');
+        const elLayerReadout = document.getElementById('layer-readout');
+        const elLocalTemp = document.getElementById('local-temp-readout');
+        const elTargetBadge = document.getElementById('target-badge');
+        const elTargetBadgeDot = document.getElementById('target-badge-dot');
+        const elTargetBadgeTitle = document.getElementById('target-badge-title');
+        const elTargetBadgeVal = document.getElementById('target-badge-val');
+        const elTargetBadgeSub = document.getElementById('target-badge-sub');
+
+        // Esferas analíticas reutilizables para intersección instantánea (0ms CPU vs ~80,000 triángulos)
+        const _earthSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), EARTH_RADIUS);
+        const _mantleSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 4.55);
+        const _innerCoreSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1.8);
+        const _moonSphere = new THREE.Sphere(new THREE.Vector3(), MOON_RADIUS);
+        const _sunSphere = new THREE.Sphere(sunWorldPos, SUN_RADIUS);
+        const _tmpHitPt = new THREE.Vector3();
+        const _moonWorldCenter = new THREE.Vector3();
+
+        function findFastCelestialHit(ray) {
+            let bestHit = null;
+            let bestDistSq = Infinity;
+
+            const considerSphere = (sphere, obj) => {
+                const pt = ray.intersectSphere(sphere, _tmpHitPt);
+                if (pt) {
+                    const dSq = ray.origin.distanceToSquared(pt);
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq;
+                        bestHit = { point: pt.clone(), object: obj, distance: Math.sqrt(dSq) };
+                    }
+                }
+            };
+
+            // 1. Tierra: intersección analítica instantánea si no hay agujeros perforados
+            if (ray.intersectsSphere(_earthSphere)) {
+                if (!hasCarvedHoles) {
+                    considerSphere(_earthSphere, earthMesh);
+                } else {
+                    const meshHits = raycaster.intersectObject(earthMesh, false);
+                    if (meshHits.length > 0 && meshHits[0].distance * meshHits[0].distance < bestDistSq) {
+                        bestDistSq = meshHits[0].distance * meshHits[0].distance;
+                        bestHit = meshHits[0];
+                    }
+                    considerSphere(_mantleSphere, mantleMesh);
+                    if (state.coreExploded) considerSphere(_innerCoreSphere, innerCoreMesh);
+                }
+            }
+
+            // 2. Luna: intersección analítica instantánea
+            if (!state.moonDestroyed) {
+                moonMesh.getWorldPosition(_moonWorldCenter);
+                _moonSphere.center.copy(_moonWorldCenter);
+                considerSphere(_moonSphere, moonMesh);
+            }
+
+            // 3. Sol: intersección analítica instantánea
+            if (!state.sunExploded) {
+                considerSphere(_sunSphere, sunMesh);
+            }
+
+            return bestHit;
+        }
+
+        function updateAiming() {
+            raycaster.setFromCamera(mouseNDC, camera);
+            const hit = findFastCelestialHit(raycaster.ray);
+            const camDist = camera.position.length();
+            const dynamicRetScale = Math.max(0.45, Math.min(2.4, camDist / 17.5));
+
+            if (hit) {
+                state.aimHit = hit;
+                reticleGroup.visible = true;
+                elCursorCrosshair.style.borderColor = 'rgba(56, 189, 248, 0.95)';
+
+                // 1. OBJETIVO: SOL LEJANO
+                if (hit.object === sunMesh) {
+                    state.aimTargetType = 'sun';
+                    const sunNorm = hit.point.clone().sub(sunWorldPos).normalize();
+                    reticleGroup.position.copy(hit.point).addScaledVector(sunNorm, 0.15);
+                    reticleGroup.lookAt(hit.point.clone().addScaledVector(sunNorm, 5.0));
+                    reticleGroup.scale.setScalar(2.4 * dynamicRetScale);
+
+                    const isOmega = state.weapon === 'worldbreaker';
+                    elCoordReadout.textContent = 'ESTRELLA: SOL (TIPO G2V)';
+                    elLayerReadout.textContent = isOmega ? 'VULNERABLE AL HAZ OMEGA [6]' : 'INMUNE • REQUIERE HAZ OMEGA [6]';
+                    elLayerReadout.className = isOmega ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold';
+                    elLocalTemp.textContent = '5.778 K';
+
+                    elTargetBadge.classList.remove('hidden');
+                    elTargetBadge.style.left = `${Math.min(window.innerWidth - 190, lastPointerPx.x + 18)}px`;
+                    elTargetBadge.style.top = `${Math.min(window.innerHeight - 60, lastPointerPx.y + 18)}px`;
+                    elTargetBadgeDot.className = isOmega ? 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping' : 'w-1.5 h-1.5 rounded-full bg-amber-400';
+                    elTargetBadgeTitle.textContent = 'SOL';
+                    elTargetBadgeVal.textContent = `${state.sunIntegrity.toFixed(0)}%`;
+                    elTargetBadgeVal.className = isOmega ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold';
+                    elTargetBadgeSub.textContent = isOmega ? 'HAZ OMEGA LISTO PARA COLAPSO' : 'INMUNE — SELECCIONA [6] HAZ OMEGA';
+                    return;
+                }
+
+                // 2. OBJETIVO: LUNA
+                if (hit.object === moonMesh) {
+                    state.aimTargetType = 'moon';
+                    const moonNorm = hit.point.clone().sub(_moonWorldCenter).normalize();
+                    reticleGroup.position.copy(hit.point).addScaledVector(moonNorm, 0.05);
+                    reticleGroup.lookAt(hit.point.clone().addScaledVector(moonNorm, 3.0));
+                    reticleGroup.scale.setScalar(0.85 * dynamicRetScale);
+
+                    elCoordReadout.textContent = 'SATÉLITE NATURAL: LUNA';
+                    elLayerReadout.textContent = `REGOLITO LUNAR • ${state.moonIntegrity.toFixed(0)}%`;
+                    elLayerReadout.className = 'text-slate-200 font-bold';
+                    elLocalTemp.textContent = '-23 °C';
+
+                    elTargetBadge.classList.remove('hidden');
+                    elTargetBadge.style.left = `${Math.min(window.innerWidth - 170, lastPointerPx.x + 18)}px`;
+                    elTargetBadge.style.top = `${Math.min(window.innerHeight - 60, lastPointerPx.y + 18)}px`;
+                    elTargetBadgeDot.className = 'w-1.5 h-1.5 rounded-full bg-slate-200';
+                    elTargetBadgeTitle.textContent = 'LUNA';
+                    elTargetBadgeVal.textContent = `${state.moonIntegrity.toFixed(0)}%`;
+                    elTargetBadgeVal.className = 'text-sky-300 font-bold';
+                    elTargetBadgeSub.textContent = 'PULSA [ESPACIO] PARA BOMBARDEAR';
+                    return;
+                }
+
+                // 3. OBJETIVO: TIERRA
+                state.aimTargetType = 'earth';
+                elTargetBadge.classList.add('hidden');
+                reticleGroup.scale.setScalar(dynamicRetScale);
+
+                const n = hit.point.clone().normalize();
+                reticleGroup.position.copy(hit.point).addScaledVector(n, 0.06);
+                reticleGroup.lookAt(hit.point.clone().addScaledVector(n, 3.0));
+
+                const localPt = earthMesh.worldToLocal(hit.point.clone()).normalize();
+                const lat = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, localPt.y))));
+                const lon = THREE.MathUtils.radToDeg(Math.atan2(localPt.z, localPt.x));
+
+                elCoordReadout.textContent = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? 'E' : 'O'}`;
+
+                if (state.weapon === 'corelance') {
+                    elLayerReadout.textContent = 'OBJETIVO: NÚCLEO INTERNO';
+                    elLayerReadout.className = 'text-cyan-300 font-bold';
+                    elLocalTemp.textContent = '5.400 °C';
+                } else if (hit.object === mantleMesh) {
+                    elLayerReadout.textContent = 'MANTO FUNDIDO EXPUESTO';
+                    elLayerReadout.className = 'text-rose-400 font-bold';
+                    elLocalTemp.textContent = '2.450 °C';
+                } else {
+                    const uv = worldToEarthUV(hit.point);
+                    const gx = Math.floor(uv.x * GRID_W);
+                    const gy = Math.floor((1 - uv.y) * GRID_H);
+                    const idx = gy * GRID_W + gx;
+
+                    if (iceGrid[idx] > 0.35) {
+                        elLayerReadout.textContent = 'GLACIAR CRIOGÉNICO';
+                        elLayerReadout.className = 'text-cyan-300 font-bold';
+                        elLocalTemp.textContent = '-115 °C';
+                    } else if (burnGrid[idx] > 0.35 || fireGrid[idx] > 0.25) {
+                        elLayerReadout.textContent = 'MAGMA / CORTEZA CALCINADA';
+                        elLayerReadout.className = 'text-amber-400 font-bold';
+                        elLocalTemp.textContent = '1.380 °C';
+                    } else {
+                        elLayerReadout.textContent = 'CORTEZA TERRESTRE';
+                        elLayerReadout.className = 'text-emerald-300';
+                        elLocalTemp.textContent = '16 °C';
+                    }
+                }
+            } else {
+                reticleGroup.visible = false;
+                elTargetBadge.classList.add('hidden');
+                elCursorCrosshair.style.borderColor = 'rgba(148, 163, 184, 0.45)';
+                state.aimHit = null;
+                state.aimTargetType = 'none';
+                elCoordReadout.textContent = 'ESPACIO PROFUNDO';
+                elLayerReadout.textContent = 'SIN OBJETIVO';
+                elLayerReadout.className = 'text-slate-400';
+            }
+        }
+
+        window.addEventListener('pointermove', (e) => {
+            lastPointerPx.x = e.clientX;
+            lastPointerPx.y = e.clientY;
+            mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            elCursorCrosshair.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+        }, { passive: true });
+
+        // Clic en el canvas: permite seleccionar una nave alienígena en el espacio o darle orden de ataque
+        let pointerDownPos = { x: 0, y: 0 };
+        renderer.domElement.addEventListener('pointerdown', (e) => {
+            pointerDownPos = { x: e.clientX, y: e.clientY };
+        });
+
+        renderer.domElement.addEventListener('pointerup', (e) => {
+            const distMoved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+            if (distMoved > 6) return; // Fue arrastre de cámara
+
+            raycaster.setFromCamera(mouseNDC, camera);
+            if (alienShips.length > 0) {
+                const shipColliders = alienShips.map(s => s.hitSphere);
+                const shipHits = raycaster.intersectObjects(shipColliders);
+                if (shipHits.length > 0) {
+                    selectedAlienIndex = shipHits[0].object.userData.alienIndex;
+                    selectWeapon('alienfleet');
+                    updateAlienFleetUI();
+                    return;
+                }
+            }
+
+            if (state.weapon === 'alienfleet' && state.aimHit) {
+                audio.init();
+                orderAlienAttack(state.aimHit.point);
+            }
+        });
+
+        function fireSingleWeapon() {
+            if (!state.aimHit) return;
+            const pt = state.aimHit.point.clone();
+            const tType = state.aimTargetType;
+
+            if (state.weapon === 'asteroid') {
+                launchAsteroid(pt, tType);
+            } else if (state.weapon === 'mirv') {
+                launchMIRVSwarm(pt, tType);
+            } else if (state.weapon === 'blackhole') {
+                if (tType === 'sun') {
+                    spawnShockwave(pt, 0xa855f7, 2.5, 0.6, false);
+                    audio.playExplosion(0.4);
+                } else {
+                    spawnBlackHole(pt);
+                    if (tType === 'moon') damageMoonAt(pt, 1.35, 0.9, 0);
+                }
+            } else if (state.weapon === 'tectonic') {
+                if (tType === 'moon') {
+                    damageMoonAt(pt, 0.95, 0.95, 0);
+                    spawnCinematicExplosion(pt, 0.85, 0xff5500, false);
+                } else if (tType === 'earth') {
+                    spawnTectonicFissures(pt);
+                }
+            } else if (state.weapon === 'alienfleet') {
+                if (tType === 'earth') orderAlienAttack(pt);
+            }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                audio.init();
+                if (!state.spacePressed) {
+                    state.spacePressed = true;
+                    fireSingleWeapon();
+                }
+            } else if (e.code === 'KeyR') {
+                toggleBrokenMode();
+            } else if (e.code === 'KeyH') {
+                toggleHUDVisibility();
+            } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].includes(e.code)) {
+                const map = {
+                    Digit1: 'laser',
+                    Digit2: 'asteroid',
+                    Digit3: 'mirv',
+                    Digit4: 'freeze',
+                    Digit5: 'blackhole',
+                    Digit6: 'worldbreaker',
+                    Digit7: 'tectonic',
+                    Digit8: 'corelance',
+                    Digit9: 'alienfleet'
+                };
+                selectWeapon(map[e.code]);
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') {
+                state.spacePressed = false;
+                beamGroup.visible = false;
+                beamImpactFlare.visible = false;
+                coreEntryRing.visible = false;
+                coreExitRing.visible = false;
+                audio.setBeam(false);
+                audio.setIce(false);
+                audio.setCoreBeam(false);
+            }
+        });
+
+        /**
+         * ============================================================================
+         * 13. INTERFAZ HUD Y CONTROLES DE USUARIO (INCLUYE RESTAURACIÓN SOLAR Y LUNAR)
+         * ============================================================================
+         */
+        const weaponBtns = document.querySelectorAll('.weapon-card');
+        const hudRoot = document.getElementById('hud-root');
+
+        function toggleHUDVisibility() {
+            state.hudVisible = !state.hudVisible;
+            hudRoot.classList.toggle('hud-hidden', !state.hudVisible);
+            document.getElementById('icon-hud').className = state.hudVisible ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash text-sky-400';
+        }
+
+        document.getElementById('btn-toggle-hud').addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            toggleHUDVisibility();
+        });
+
+        function selectWeapon(id) {
+            state.weapon = id;
+            weaponBtns.forEach(btn => btn.classList.toggle('active', btn.dataset.weapon === id));
+            beamGroup.visible = false;
+            beamImpactFlare.visible = false;
+            coreEntryRing.visible = false;
+            coreExitRing.visible = false;
+            audio.setBeam(false);
+            audio.setIce(false);
+            audio.setCoreBeam(false);
+            updateAlienFleetUI();
+        }
+
+        weaponBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.currentTarget.blur();
+                audio.init();
+                selectWeapon(btn.dataset.weapon);
+            });
+        });
+
+        const btnBroken = document.getElementById('btn-broken-mode');
+        const brokenStateLabel = document.getElementById('broken-state');
+
+        function toggleBrokenMode() {
+            state.brokenMode = !state.brokenMode;
+            brokenStateLabel.textContent = state.brokenMode ? 'OVERDRIVE x5' : 'OVERDRIVE';
+            btnBroken.classList.toggle('overdrive-active', state.brokenMode);
+        }
+        btnBroken.addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            toggleBrokenMode();
+        });
+
+        const btnClouds = document.getElementById('btn-clouds');
+        const iconClouds = document.getElementById('icon-clouds');
+        btnClouds.addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            state.cloudsOn = !state.cloudsOn;
+            wispyCloudMat.uniforms.uOpacity.value = state.cloudsOn ? 0.06 : 0.0;
+            iconClouds.className = state.cloudsOn ? 'fa-solid fa-cloud text-sky-300' : 'fa-solid fa-cloud opacity-45';
+        });
+
+        const btnRotate = document.getElementById('btn-rotate');
+        const iconRotate = document.getElementById('icon-rotate');
+        btnRotate.addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            state.autoRotate = !state.autoRotate;
+            iconRotate.className = state.autoRotate ? 'fa-solid fa-pause' : 'fa-solid fa-play text-sky-400';
+        });
+
+        const btnAudio = document.getElementById('btn-audio');
+        const iconAudio = document.getElementById('icon-audio');
+        btnAudio.addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            const isOn = audio.toggle();
+            iconAudio.className = isOn ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark text-rose-400';
+        });
+
+        // Restauración completa de la Tierra, la Luna y el Sol
+        document.getElementById('btn-reset').addEventListener('click', (e) => {
+            e.currentTarget.blur();
+            earthGeo.attributes.position.array.set(baseVertexPositions);
+            earthGeo.attributes.position.needsUpdate = true;
+
+            vertexCarve.fill(0);
+            earthGeo.attributes.aCarve.needsUpdate = true;
+            earthGeo.setIndex(Array.from(originalIndices));
+            earthGeo.computeVertexNormals();
+            hasCarvedHoles = false;
+
+            burnGrid.fill(0);
+            fireGrid.fill(0);
+            iceGrid.fill(0);
+
+            state.coreIntegrity = 100.0;
+            state.coreExploded = false;
+            state.xRayTimer = 0;
+            innerCoreMesh.visible = true;
+            outerCoreMesh.visible = true;
+            innerCoreMat.uniforms.uDamage.value = 0.0;
+            mantleMat.uniforms.uCoreInstability.value = 0.0;
+
+            // Restaurar Luna
+            moonGeo.attributes.position.array.set(moonBasePositions);
+            moonGeo.attributes.position.needsUpdate = true;
+            moonVertexCarve.fill(0);
+            moonGeo.attributes.aCarve.needsUpdate = true;
+            moonGeo.setIndex(Array.from(moonOriginalIndices));
+            moonGeo.computeVertexNormals();
+            moonDamageData.fill(0);
+            moonDamageTex.needsUpdate = true;
+            moonMesh.visible = true;
+            state.moonIntegrity = 100.0;
+            state.moonDestroyed = false;
+
+            // Restaurar Sol
+            sunMesh.visible = true;
+            pulsarGroup.visible = false;
+            sunSurfaceMat.uniforms.uInstability.value = 0.0;
+            sunGlow.scale.set(34, 34, 1);
+            sunGlow.material.color.setHex(0xffffff);
+            sunLight.color.setHex(0xffffff);
+            sunLight.intensity = 2.05;
+            state.sunIntegrity = 100.0;
+            state.sunExploded = false;
+
+            recallAlienFleet();
+            syncDamageTextureAndTelemetry();
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        /**
+         * ============================================================================
+         * 14. BUCLE DE SIMULACIÓN PRINCIPAL (60 FPS)
+         * ============================================================================
+         */
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.getElapsedTime();
+
+            earthMat.uniforms.uTime.value = elapsed;
+            mantleMat.uniforms.uTime.value = elapsed;
+            innerCoreMat.uniforms.uTime.value = elapsed;
+            wispyCloudMat.uniforms.uTime.value = elapsed;
+            moonMat.uniforms.uTime.value = elapsed;
+            sunSurfaceMat.uniforms.uTime.value = elapsed;
+
+            if (state.xRayTimer > 0) {
+                state.xRayTimer = Math.max(0, state.xRayTimer - dt);
+                earthMat.uniforms.uXRayPulse.value = Math.min(1.0, state.xRayTimer);
+            } else {
+                earthMat.uniforms.uXRayPulse.value = 0.0;
+            }
+
+            if (state.autoRotate && !state.spacePressed) {
+                planetGroup.rotation.y += dt * 0.03;
+            }
+            wispyCloudMesh.rotation.y += dt * 0.015;
+            moonPivot.rotation.y += dt * 0.024;
+            moonMesh.rotation.y += dt * 0.04;
+
+            // Interpolación suave hacia la distancia de zoom elegida por el usuario
+            const currentCamDist = camera.position.length();
+            if (Math.abs(desiredZoomDist - currentCamDist) > 0.0005) {
+                const smoothDist = THREE.MathUtils.lerp(currentCamDist, desiredZoomDist, 1 - Math.exp(-18 * dt));
+                camera.position.setLength(smoothDist);
+            }
+
+            controls.update();
+            updateAiming();
+
+            if (reticleGroup.visible) {
+                retOuter.rotation.z += dt * 2.0;
+                retInner.scale.setScalar(1.0 + 0.12 * Math.sin(elapsed * 9.0));
+            }
+
+            // Procesar armas de haz continuo al mantener pulsada [ESPACIO]
+            if (state.spacePressed && state.aimHit) {
+                const hitPt = state.aimHit.point;
+                const tType = state.aimTargetType;
+                const origin = camera.position.clone().add(new THREE.Vector3(0.45, -0.35, 0).applyQuaternion(camera.quaternion));
+                const dist = origin.distanceTo(hitPt);
+                const mult = state.brokenMode ? 2.5 : 1.0;
+
+                // Animar hélice espiral y destello de impacto en la punta del láser
+                beamSpiral.rotation.z += dt * 22.0;
+                beamImpactFlare.visible = true;
+                beamImpactFlare.position.copy(hitPt);
+                beamImpactFlare.scale.setScalar((0.85 + 0.35 * Math.sin(elapsed * 30)) * Math.sqrt(mult));
+
+                if (state.weapon === 'laser') {
+                    beamGroup.visible = true;
+                    beamGroup.position.copy(origin);
+                    beamGroup.lookAt(hitPt);
+                    beamCore.scale.set(0.05 * mult, 0.05 * mult, dist);
+                    beamOuter.scale.set(0.18 * mult, 0.18 * mult, dist);
+                    beamSpiral.scale.set(0.14 * mult, 0.14 * mult, dist);
+                    beamOuter.material.color.setHex(0xff3b1f);
+                    beamSpiral.material.color.setHex(0xffaa33);
+                    beamImpactFlare.material.color.setRGB(4.5, 2.2, 0.5);
+
+                    audio.setBeam(true, state.brokenMode);
+                    state.screenShake = Math.max(state.screenShake, 0.035 * mult);
+                    if (Math.random() > 0.35) spawnSparks(hitPt, 10, 0xff6611, 2.8);
+
+                    if (tType === 'earth') {
+                        const uv = worldToEarthUV(hitPt);
+                        const localPt = earthMesh.worldToLocal(hitPt.clone());
+                        const stepScale = Math.min(2.0, dt * 60.0);
+                        injectSurfaceDisaster(
+                            uv,
+                            state.brokenMode ? 5.2 : 2.1,
+                            0.18 * stepScale,
+                            0.28 * stepScale,
+                            0,
+                            state.brokenMode
+                        );
+                        carvePlanetVolume(localPt, state.brokenMode ? 0.82 : 0.26, (state.brokenMode ? 0.24 : 0.025) * stepScale, state.brokenMode);
+                    } else if (tType === 'moon') {
+                        damageMoonAt(hitPt, 0.18 * mult, 0.35, 0);
+                    }
+
+                } else if (state.weapon === 'worldbreaker') {
+                    // [6] HAZ OMEGA — ÚNICA ARMA CAPAZ DE DESTRUIR EL SOL
+                    beamGroup.visible = true;
+                    beamGroup.position.copy(origin);
+                    beamGroup.lookAt(hitPt);
+                    const omegaScale = mult * (tType === 'sun' ? 2.4 : 1.65);
+                    beamCore.scale.set(0.16 * omegaScale, 0.16 * omegaScale, dist);
+                    beamOuter.scale.set(0.55 * omegaScale, 0.55 * omegaScale, dist);
+                    beamSpiral.scale.set(0.45 * omegaScale, 0.45 * omegaScale, dist);
+                    beamOuter.material.color.setHex(0x10b981);
+                    beamSpiral.material.color.setHex(0x6ee7b7);
+                    beamImpactFlare.material.color.setRGB(1.2, 5.0, 3.2);
+
+                    audio.setBeam(true, true);
+                    state.screenShake = Math.max(state.screenShake, 0.11);
+                    if (Math.random() > 0.25) spawnSparks(hitPt, 18, 0x34d399, 4.4);
+                    if (Math.random() > 0.72) spawnShockwave(hitPt, 0x10b981, tType === 'sun' ? 3.5 : 1.6, 0.5, tType === 'earth');
+
+                    if (tType === 'sun' && !state.sunExploded) {
+                        const sunDmg = (18.0 * mult) * dt;
+                        state.sunIntegrity = Math.max(0, state.sunIntegrity - sunDmg);
+                        sunSurfaceMat.uniforms.uInstability.value = 1.0 - (state.sunIntegrity / 100.0);
+                        if (state.sunIntegrity <= 0) {
+                            triggerSolarSystemSupernova();
+                        } else {
+                            updateHUDUI();
+                        }
+                    } else if (tType === 'moon') {
+                        damageMoonAt(hitPt, 0.55 * mult, 0.9, 0);
+                    } else if (tType === 'earth') {
+                        const uv = worldToEarthUV(hitPt);
+                        const localPt = earthMesh.worldToLocal(hitPt.clone());
+                        const stepScale = Math.min(2.0, dt * 60.0);
+                        injectSurfaceDisaster(uv, 8.5 * Math.sqrt(mult), 0.45 * stepScale, 0.55 * stepScale, 0, true);
+                        carvePlanetVolume(localPt, 1.45 * Math.sqrt(mult), 0.38 * stepScale, true);
+                    }
+
+                } else if (state.weapon === 'freeze') {
+                    beamGroup.visible = true;
+                    beamGroup.position.copy(origin);
+                    beamGroup.lookAt(hitPt);
+                    beamCore.scale.set(0.045 * mult, 0.045 * mult, dist);
+                    beamOuter.scale.set(0.16 * mult, 0.16 * mult, dist);
+                    beamSpiral.scale.set(0.13 * mult, 0.13 * mult, dist);
+                    beamOuter.material.color.setHex(0x22d3ee);
+                    beamSpiral.material.color.setHex(0xa5f3fc);
+                    beamImpactFlare.material.color.setRGB(1.2, 3.8, 5.0);
+
+                    audio.setIce(true);
+                    if (Math.random() > 0.4) spawnSparks(hitPt, 8, 0x67e8f9, 2.0);
+
+                    if (tType === 'earth') {
+                        const uv = worldToEarthUV(hitPt);
+                        const stepScale = Math.min(2.0, dt * 60.0);
+                        injectSurfaceDisaster(uv, state.brokenMode ? 7.0 : 3.2, 0, 0, 0.22 * stepScale);
+                    } else if (tType === 'moon') {
+                        damageMoonAt(hitPt, 0.25 * mult, 0, 0.55);
+                    }
+
+                } else if (state.weapon === 'corelance' && tType === 'earth') {
+                    // [8] LANZA NÚCLEO: SOLO DAÑA EL NÚCLEO Y CERO DAÑO A LA CORTEZA
+                    const rayDir = hitPt.clone().sub(origin).normalize();
+                    const exitPt = rayDir.clone().multiplyScalar(EARTH_RADIUS * 1.35);
+                    const totalLen = origin.distanceTo(exitPt);
+
+                    beamGroup.visible = true;
+                    beamGroup.position.copy(origin);
+                    beamGroup.lookAt(exitPt);
+                    beamCore.scale.set(0.065 * mult, 0.065 * mult, totalLen);
+                    beamOuter.scale.set(0.24 * mult, 0.24 * mult, totalLen);
+                    beamSpiral.scale.set(0.20 * mult, 0.20 * mult, totalLen);
+                    beamOuter.material.color.setHex(0x38bdf8);
+                    beamSpiral.material.color.setHex(0x818cf8);
+                    beamImpactFlare.visible = false;
+
+                    state.xRayTimer = 1.15;
+                    audio.setCoreBeam(true);
+
+                    const entryN = hitPt.clone().normalize();
+                    coreEntryRing.visible = true;
+                    coreEntryRing.position.copy(entryN).multiplyScalar(EARTH_RADIUS + 0.04);
+                    coreEntryRing.lookAt(entryN.clone().multiplyScalar(EARTH_RADIUS + 2));
+
+                    const exitN = rayDir.clone();
+                    coreExitRing.visible = true;
+                    coreExitRing.position.copy(exitN).multiplyScalar(EARTH_RADIUS + 0.04);
+                    coreExitRing.lookAt(exitN.clone().multiplyScalar(EARTH_RADIUS + 2));
+
+                    if (!state.coreExploded) {
+                        const coreDmg = (18.5 * mult) * dt;
+                        state.coreIntegrity = Math.max(0, state.coreIntegrity - coreDmg);
+                        const dmgRatio = 1.0 - (state.coreIntegrity / 100.0);
+                        innerCoreMat.uniforms.uDamage.value = dmgRatio;
+                        mantleMat.uniforms.uCoreInstability.value = dmgRatio;
+                        state.screenShake = Math.max(state.screenShake, 0.045 * mult);
+
+                        if (Math.random() > 0.4) {
+                            spawnSparks(new THREE.Vector3(0, 0, 0), 8, 0x38bdf8, 3.5);
+                        }
+
+                        if (state.coreIntegrity <= 0) {
+                            triggerCoreCataclysm();
+                        } else {
+                            syncDamageTextureAndTelemetry();
+                        }
+                    }
+                }
+            } else {
+                beamGroup.visible = false;
+                beamImpactFlare.visible = false;
+                coreEntryRing.visible = false;
+                coreExitRing.visible = false;
+            }
+
+            // Actualizar Naves Alienígenas Dirigibles ([9] Flota Alien)
+            for (let i = 0; i < alienShips.length; i++) {
+                const ship = alienShips[i];
+                ship.gravRing.rotation.z += dt * 4.5;
+                ship.selectRing.visible = (i === selectedAlienIndex);
+                if (ship.selectRing.visible) {
+                    ship.selectRing.scale.setScalar(1.0 + 0.08 * Math.sin(elapsed * 8.0));
+                }
+
+                if (ship.targetNormalLocal) {
+                    const targetSurfaceWorld = earthMesh.localToWorld(
+                        ship.targetNormalLocal.clone().multiplyScalar(EARTH_RADIUS)
+                    );
+                    const nWorld = targetSurfaceWorld.clone().normalize();
+                    // Posición orbital estacionaria sobre el objetivo + ligero movimiento táctico
+                    const orbitOffset = new THREE.Vector3(
+                        Math.sin(elapsed * 1.8 + i * 2.1) * 0.45,
+                        Math.cos(elapsed * 1.5 + i * 1.7) * 0.45,
+                        0
+                    );
+                    const hoverWorld = nWorld.clone().multiplyScalar(EARTH_RADIUS + 2.35).add(orbitOffset);
+
+                    ship.group.position.lerp(hoverWorld, Math.min(1.0, dt * 3.2));
+                    ship.group.lookAt(new THREE.Vector3(0, 0, 0));
+                    ship.group.rotateX(Math.PI / 2);
+
+                    const distToHover = ship.group.position.distanceTo(hoverWorld);
+                    if (distToHover < 1.35) {
+                        // Disparar rayo aniquilador alienígena continuo
+                        const beamDist = ship.group.position.distanceTo(targetSurfaceWorld);
+                        ship.shipBeam.visible = true;
+                        ship.shipBeam.position.copy(ship.group.position);
+                        ship.shipBeam.lookAt(targetSurfaceWorld);
+                        const mult = state.brokenMode ? 2.0 : 1.0;
+                        ship.shipBeam.scale.set(0.08 * mult, 0.08 * mult, beamDist);
+
+                        ship.fireCooldown -= dt;
+                        if (ship.fireCooldown <= 0) {
+                            ship.fireCooldown = 0.14;
+                            const uv = worldToEarthUV(targetSurfaceWorld);
+                            const localPt = earthMesh.worldToLocal(targetSurfaceWorld.clone());
+                            injectSurfaceDisaster(uv, 4.2 * mult, 0.42, 0.78, 0);
+                            carvePlanetVolume(localPt, 0.55 * Math.sqrt(mult), 0.18 * mult, state.brokenMode);
+                            spawnSparks(targetSurfaceWorld, 6, 0xa3e635, 2.5);
+                        }
+
+                        // Lanzar torpedo de plasma explosivo cada 1.6s
+                        ship.torpedoCooldown -= dt;
+                        if (ship.torpedoCooldown <= 0) {
+                            ship.torpedoCooldown = 1.65;
+                            spawnCinematicExplosion(targetSurfaceWorld, 0.72 * mult, 0x84cc16);
+                            audio.playExplosion(0.55);
+                        }
+                    } else {
+                        ship.shipBeam.visible = false;
+                    }
+                }
+            }
+
+            // Actualizar proyectiles y explosiones cinematográficas activas
+            for (let i = fxEntities.length - 1; i >= 0; i--) {
+                const ent = fxEntities[i];
+
+                if (ent.kind === 'asteroid') {
+                    ent.t += dt * ent.speed;
+                    ent.mesh.rotation.x += dt * 4;
+                    ent.mesh.rotation.y += dt * 5;
+
+                    // Estela continua de fuego detrás del asteroide
+                    if (Math.random() > 0.25) {
+                        spawnSparks(ent.mesh.position, 4, 0xff7722, 1.4);
+                    }
+
+                    if (ent.t >= 1.0) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+
+                        const pt = ent.end;
+                        if (ent.targetType === 'sun') {
+                            spawnShockwave(pt, 0xffaa33, 2.2, 0.6, false);
+                            audio.playExplosion(0.5);
+                        } else if (ent.targetType === 'moon') {
+                            damageMoonAt(pt, 0.85 * Math.sqrt(ent.mult), 0.9, 0);
+                            spawnCinematicExplosion(pt, 1.15 * Math.sqrt(ent.mult), 0xff6611, false);
+                            audio.playExplosion(1.1);
+                            state.screenShake = 0.2;
+                        } else {
+                            const uv = worldToEarthUV(pt);
+                            const localPt = earthMesh.worldToLocal(pt.clone());
+
+                            injectSurfaceDisaster(uv, 13 * ent.mult, 0.9, 1.0, 0);
+                            carvePlanetVolume(localPt, 1.35 * Math.sqrt(ent.mult), 0.85 * ent.mult, true);
+
+                            triggerFlash(0.85);
+                            spawnCinematicExplosion(pt, 1.45 * Math.sqrt(ent.mult), 0xff6611, true);
+                            audio.playExplosion(1.45);
+                            state.screenShake = 0.28;
+                        }
+                    } else {
+                        ent.mesh.position.lerpVectors(ent.start, ent.end, ent.t);
+                    }
+
+                } else if (ent.kind === 'mirv') {
+                    ent.t += dt * ent.speed;
+                    // Estela propulsora luminosa de cada ojiva MIRV
+                    if (Math.random() > 0.35) {
+                        spawnSparks(ent.mesh.position, 2, 0xfef08a, 1.1);
+                    }
+
+                    if (ent.t >= 1.0) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+
+                        const pt = ent.p2;
+                        if (ent.targetType === 'sun') {
+                            spawnShockwave(pt, 0xfbbf24, 1.4, 0.45, false);
+                        } else if (ent.targetType === 'moon') {
+                            damageMoonAt(pt, 0.45 * Math.sqrt(ent.mult), 0.8, 0);
+                            spawnCinematicExplosion(pt, 0.68 * Math.sqrt(ent.mult), 0xff9922, false);
+                            audio.playExplosion(0.55);
+                        } else {
+                            const uv = worldToEarthUV(pt);
+                            const localPt = earthMesh.worldToLocal(pt.clone());
+
+                            injectSurfaceDisaster(uv, 6.5 * ent.mult, 0.75, 0.95, 0);
+                            carvePlanetVolume(localPt, 0.65 * Math.sqrt(ent.mult), 0.45 * ent.mult, true);
+
+                            triggerFlash(0.38);
+                            spawnCinematicExplosion(pt, 0.82 * Math.sqrt(ent.mult), 0xff9922, true);
+                            audio.playExplosion(0.75);
+                            state.screenShake = Math.max(state.screenShake, 0.12);
+                        }
+                    } else {
+                        const t = ent.t;
+                        const inv = 1 - t;
+                        const pos = new THREE.Vector3()
+                            .addScaledVector(ent.p0, inv * inv)
+                            .addScaledVector(ent.p1, 2 * inv * t)
+                            .addScaledVector(ent.p2, t * t);
+                        ent.mesh.lookAt(pos);
+                        ent.mesh.position.copy(pos);
+                    }
+
+                } else if (ent.kind === 'supernovawave') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.mesh);
+                        ent.mesh.material.dispose();
+                        fxEntities.splice(i, 1);
+                    } else {
+                        const s = 1.0 + (ent.age * ent.expandSpeed) / SUN_RADIUS;
+                        ent.mesh.scale.setScalar(s);
+                        ent.mesh.material.opacity = (1.0 - r) * 0.85;
+                    }
+
+                } else if (ent.kind === 'blackhole') {
+                    ent.age += dt;
+                    ent.disk.rotation.z += dt * 10.0;
+                    ent.mesh.scale.setScalar(1.0 + 0.14 * Math.sin(ent.age * 16));
+
+                    if (Math.random() > 0.2) {
+                        const uv = worldToEarthUV(ent.targetPt);
+                        const localPt = earthMesh.worldToLocal(ent.targetPt.clone());
+                        injectSurfaceDisaster(uv, 11 * ent.mult, 0.85, 0.95, 0);
+                        carvePlanetVolume(localPt, 1.75 * Math.sqrt(ent.mult), 0.34 * ent.mult, true);
+                        spawnSparks(ent.targetPt, 12, 0xc084fc, 3.2);
+                        state.screenShake = Math.max(state.screenShake, 0.08);
+                    }
+
+                    if (ent.age >= ent.maxAge) {
+                        triggerFlash(0.85);
+                        spawnCinematicExplosion(ent.targetPt, 1.65 * Math.sqrt(ent.mult), 0xa855f7);
+                        audio.playExplosion(1.6);
+                        state.screenShake = 0.32;
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+                    }
+
+                } else if (ent.kind === 'fissure') {
+                    ent.age += dt;
+                    if (ent.age >= ent.maxAge) {
+                        fxEntities.splice(i, 1);
+                    } else {
+                        ent.dir.applyAxisAngle(ent.axis, dt * ent.speed).normalize();
+                        const worldPt = earthMesh.localToWorld(ent.dir.clone().multiplyScalar(EARTH_RADIUS));
+                        const uv = worldToEarthUV(worldPt);
+                        const localPt = ent.dir.clone().multiplyScalar(EARTH_RADIUS);
+
+                        injectSurfaceDisaster(uv, 4.2 * ent.mult, 0.85, 1.0, 0);
+                        carvePlanetVolume(localPt, 0.55 * Math.sqrt(ent.mult), 0.32 * ent.mult, state.brokenMode);
+                        if (Math.random() > 0.45) spawnSparks(worldPt, 8, 0xff5500, 2.6);
+                    }
+
+                } else if (ent.kind === 'flashball') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+                    } else {
+                        ent.mesh.scale.setScalar(1.0 + r * ent.maxScale);
+                        ent.mesh.material.opacity = 1.0 - r;
+                    }
+
+                } else if (ent.kind === 'plume') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.mesh);
+                        ent.mesh.material.dispose();
+                        fxEntities.splice(i, 1);
+                    } else {
+                        ent.mesh.position.addScaledVector(ent.normal, ent.riseSpeed * dt);
+                        ent.mesh.scale.setScalar(1.0 + r * ent.maxScale);
+                        ent.mesh.material.uniforms.uProgress.value = r;
+                    }
+
+                } else if (ent.kind === 'pointlight') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.light);
+                        fxEntities.splice(i, 1);
+                    } else {
+                        ent.light.intensity = ent.initialIntensity * (1.0 - r);
+                    }
+
+                } else if (ent.kind === 'ballistic') {
+                    ent.age += dt;
+                    if (ent.age >= ent.maxAge) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+                    } else {
+                        // Gravedad planetaria hacia el centro (0,0,0)
+                        const gravDir = ent.mesh.position.clone().normalize().negate();
+                        ent.vel.addScaledVector(gravDir, 6.2 * dt);
+                        ent.mesh.position.addScaledVector(ent.vel, dt);
+                        ent.mesh.rotation.x += dt * 10;
+                        ent.mesh.rotation.y += dt * 12;
+
+                        // Al volver a caer sobre la Tierra, generar micro-impacto en la superficie
+                        if (ent.mesh.position.length() <= EARTH_RADIUS + 0.04) {
+                            const hitPos = ent.mesh.position.clone().normalize().multiplyScalar(EARTH_RADIUS);
+                            const uv = worldToEarthUV(hitPos);
+                            injectSurfaceDisaster(uv, 2.2 * Math.sqrt(ent.scale), 0.35, 0.55, 0);
+                            spawnSparks(hitPos, 6, 0xffaa33, 1.8);
+                            scene.remove(ent.mesh);
+                            fxEntities.splice(i, 1);
+                        }
+                    }
+
+                } else if (ent.kind === 'chunk') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+                    } else {
+                        ent.mesh.position.addScaledVector(ent.vel, dt);
+                        ent.mesh.rotation.x += ent.rotVel.x * dt;
+                        ent.mesh.rotation.y += ent.rotVel.y * dt;
+                        ent.mesh.scale.setScalar(1.0 - r * 0.65);
+                    }
+
+                } else if (ent.kind === 'shockwave') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+                    } else {
+                        const s = 1 + r * ent.maxScale;
+                        ent.mesh.scale.set(s, s, 1);
+                        ent.mesh.material.opacity = (1 - r) * 0.92;
+                    }
+
+                } else if (ent.kind === 'sparks') {
+                    ent.age += dt;
+                    const r = ent.age / ent.maxAge;
+                    if (r >= 1.0) {
+                        scene.remove(ent.mesh);
+                        fxEntities.splice(i, 1);
+                    } else {
+                        const pos = ent.mesh.geometry.attributes.position;
+                        const p = new THREE.Vector3();
+                        for (let j = 0; j < ent.vels.length; j++) {
+                            p.fromBufferAttribute(pos, j);
+                            ent.vels[j].addScaledVector(p.clone().normalize(), -3.6 * dt);
+                            p.addScaledVector(ent.vels[j], dt);
+                            pos.setXYZ(j, p.x, p.y, p.z);
+                        }
+                        pos.needsUpdate = true;
+                        ent.mesh.material.opacity = 1 - r;
+                    }
+                }
+            }
+
+            if (geometryNeedsRebuild) {
+                rebuildEarthIndexBuffer();
+            }
+
+            stepDisasterPropagation(dt);
+
+            // Aplicar temblor de cámara de forma aislada para nunca interferir con el zoom/órbita de OrbitControls
+            let didShake = false;
+            const preShakePos = camera.position.clone();
+            if (state.screenShake > 0.0005) {
+                didShake = true;
+                camera.position.x += (Math.random() - 0.5) * state.screenShake;
+                camera.position.y += (Math.random() - 0.5) * state.screenShake;
+                camera.position.z += (Math.random() - 0.5) * state.screenShake;
+                state.screenShake *= 0.86;
+            }
+
+            composer.render();
+
+            if (didShake) {
+                camera.position.copy(preShakePos);
+            }
+        }
+
+        window.onload = () => {
+            syncDamageTextureAndTelemetry();
+            animate();
+        };
+    </script>
+</body>
+</html>
